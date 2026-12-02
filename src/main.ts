@@ -1,0 +1,37 @@
+/**
+ * 進入點：建立投球動畫的畫面，每一格（requestAnimationFrame）更新，把鍵盤交給它。
+ */
+import './style.css'
+import { FrameWatch, drawEvery } from './platform/calibrate'
+import { initInputMode, keyName } from './platform/input'
+import { PitchScene } from './ui/pitch-scene'
+
+const MAX_FPS = 60 // 120 Hz 以上的螢幕也只畫大約 60 格（見 drawEvery()）
+
+const app = document.getElementById('app')!
+initInputMode()
+const scene = new PitchScene()
+app.append(scene.root)
+
+addEventListener('keydown', (e) => {
+  const name = keyName(e)
+  if (name === null || e.repeat) return
+  if (scene.key(name)) e.preventDefault()
+})
+
+// iOS Safari：擋掉雙指縮放
+document.addEventListener('gesturestart', (e) => e.preventDefault())
+
+const gaps = new FrameWatch(30)
+let every = 1
+let tick = 0
+let prev = 0
+const loop = (ts: number): void => {
+  requestAnimationFrame(loop)
+  if (prev > 0) gaps.push(ts - prev)
+  prev = ts
+  if (++tick % 30 === 0) every = drawEvery(gaps.median(), MAX_FPS)
+  if (tick % every !== 0) return
+  scene.frame(performance.now() / 1000)
+}
+requestAnimationFrame(loop)

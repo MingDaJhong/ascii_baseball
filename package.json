@@ -1,0 +1,22 @@
+{
+  "name": "ascii-baseball",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "packageManager": "pnpm@11.1.3",
+  "description": "ASCII 風格的棒球投球動畫（之後做棒球遊戲的原型）",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "frame": "node --experimental-transform-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/frame.ts",
+    "figure": "node --experimental-transform-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/figure.ts"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}
