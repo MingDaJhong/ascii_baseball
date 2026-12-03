@@ -16,12 +16,18 @@ export interface Key<T extends Shape<T>> {
   hold: boolean
 }
 
+/**
+ * 一格改了什麼：直接給要改的欄位，或給一個函式，從上一格的姿勢算這一格要改什麼
+ * （例如手臂照關節角度擺：要先知道這一格的身體朝哪裡，才算得出手在哪）
+ */
+export type Change<T> = Partial<T> | ((prev: T) => Partial<T>)
+
 /** 每一格只寫變的地方：[時間, 改了什麼, 要不要停一下] */
-export function keys<T extends Shape<T>>(base: T, list: [number, Partial<T>, boolean?][]): Key<T>[] {
+export function keys<T extends Shape<T>>(base: T, list: [number, Change<T>, boolean?][]): Key<T>[] {
   const out: Key<T>[] = []
   let cur: T = base
   for (const [t, change, hold] of list) {
-    cur = { ...cur, ...change } as T
+    cur = { ...cur, ...(typeof change === 'function' ? change(cur) : change) } as T
     out.push({ t, v: cur, hold: hold ?? false })
   }
   return out

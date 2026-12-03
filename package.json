@@ -12,7 +12,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "frame": "node --experimental-transform-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/frame.ts",
-    "figure": "node --experimental-transform-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/figure.ts"
+    "figure": "node --experimental-transform-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/figure.ts",
+    "hand": "node --experimental-transform-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/hand.ts"
   },
   "devDependencies": {
     "typescript": "^7.0.2",

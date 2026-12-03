@@ -233,11 +233,11 @@ function shadeAt(world: World, p: Prim, px: number, py: number, pz: number, dx: 
   const albedo = p.albedo * SHADE.k
   const ndl = nx * LX + ny * LY + nz * LZ
   let lit = 0
-  if (ndl > -WRAP) lit = shadowed(world, px + nx * 0.004, py + ny * 0.004, pz + nz * 0.004) ? 0 : 1
+  if (ndl > -WRAP) lit = shadowed(world, px + nx * 0.004, py + ny * 0.004, pz + nz * 0.004) ? p.shadowLit : 1
   const amb = AMB_GROUND + (AMB_SKY - AMB_GROUND) * (0.5 + 0.5 * ny)
   let v = albedo * (amb + DIF * Math.max(0, (ndl + WRAP) / (1 + WRAP)) * lit)
   const gloss = SHADE.gloss >= 0 ? SHADE.gloss : p.gloss
-  if (gloss > 0 && lit > 0) {
+  if (gloss > 0 && lit === 1) {
     // Blinn-Phong 的高光：半程向量 = 燈的方向 + 往鏡頭的方向
     let hx = LX - dx
     let hy = LY - dy

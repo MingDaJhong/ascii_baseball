@@ -6,11 +6,11 @@
  *   P(u) = R + (T - R)·u + ½·A·(u² - u)      u = 0～1 是飛行的進度，A = 加速度 × 飛行時間²
  * 頭尾固定，中間往加速度的反方向鼓起來（曲球先往上飄再掉下來），跟真的拋物線一樣。
  */
-import { P_DELIVERY, P_RELEASE_D, pitcherPose } from './actors'
+import { P_DELIVERY, P_RELEASE_D, pitcherPose, type GripView } from './actors'
 import { handAxes } from './figure'
 import { Z_PLATE_FRONT } from './field'
 import type { Grip } from './hand'
-import { eulerBasis } from './hand'
+import { gripBasis } from './hand'
 import { add, dist, lerp, madd, norm, rotate, scale, smooth, span, sub, toWorld, type Basis, type V3 } from './vec'
 
 const G = 9.8
@@ -34,6 +34,8 @@ const MITT_Z = 18.74
 export interface Plan {
   from: Grip
   to: Grip
+  /** 選球（S2）的拍法：投手視角或正面（見 core/actors.ts 的 GripView） */
+  view: GripView
   wRelease: number
   release: V3 // 放球時球心的位置
   target: V3 // 進手套的位置
@@ -52,16 +54,16 @@ export interface Plan {
 
 const DW = 0.0005
 
-/** 時間 w 的時候，投手手上的球心在哪裡（照握法 grip） */
-export function heldBall(w: number, grip: Grip): { pos: V3; hand: Basis } {
-  const p = pitcherPose(w)
+/** 時間 w 的時候，投手手上的球心在哪裡（照握法 grip；選球時手在哪裡看 view） */
+export function heldBall(w: number, grip: Grip, view: GripView = 'pov'): { pos: V3; hand: Basis } {
+  const p = pitcherPose(w, view)
   const hand = handAxes(p.handUpR, p.handFwdR, 1)
   return { pos: add(p.handR, toWorld(hand, grip.ball)), hand }
 }
 
-export function makePlan(from: Grip, to: Grip): Plan {
+export function makePlan(from: Grip, to: Grip, view: GripView = 'pov'): Plan {
   const wRelease = P_DELIVERY + P_RELEASE_D
-  const release = heldBall(wRelease, to).pos
+  const release = heldBall(wRelease, to, view).pos
   const [tx, ty] = TARGET[to.key] ?? [0, 0.7]
   const target: V3 = [tx, ty, MITT_Z]
   const flight = dist(release, target) / to.speed
@@ -73,7 +75,7 @@ export function makePlan(from: Grip, to: Grip): Plan {
   const wStop = wRelease + flight * 0.72
   const wEnd = wCatch + 3.1
   const plan: Plan = {
-    from, to, wRelease, release, target, flight, accel, wCross, wCatch, w23, wStop, wEnd,
+    from, to, view, wRelease, release, target, flight, accel, wCross, wCatch, w23, wStop, wEnd,
     batY: 0, tOfW: new Float64Array(0), duration: 0,
   }
   // 揮空：會掉的球從球棒下面過去、高的速球從球棒上面過去
@@ -150,7 +152,7 @@ export function flightU(p: Plan, w: number): number {
 
 /** 飛行中球的方向：放球時的握法方向，繞轉軸轉 */
 export function ballOrient(p: Plan, w: number, hand: Basis): Basis {
-  const g = eulerBasis(p.to.ballRot)
+  const g = gripBasis(p.to)
   const b0: Basis = { x: toWorld(hand, g.x), y: toWorld(hand, g.y), z: toWorld(hand, g.z) }
   const ang = 2 * Math.PI * p.to.spin * Math.max(0, w - p.wRelease)
   const ax = norm(p.to.spinAxis)

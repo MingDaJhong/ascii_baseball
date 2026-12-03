@@ -274,4 +274,32 @@ describe('平滑接起來的身體 Blend', () => {
     }
     expect(checked).toBeGreaterThan(30)
   })
+
+  it('手腳伸到畫面外面（一端、或兩端整顆在畫面外）：畫面裡的那一段照樣畫到畫面邊緣', () => {
+    // 大腿＋小腿：膝蓋在畫面裡、腳踝在畫面下緣外面（投手抬腳時鏡頭只拍到膝蓋附近，就是這樣）；
+    // 另一根從畫面上緣外面穿到下緣外面的棍子，兩端都看不到
+    const thigh = Prim.cone([0.12, 1.25, 0], [0.1, 0.95, 0.05], 0.08, 0.06, LOOK)
+    const shin = Prim.cone([0.1, 0.95, 0.05], [0.12, 0.1, 0], 0.06, 0.045, LOOK)
+    const pole = Prim.cone([-0.25, 2.6, 0], [-0.25, -0.2, 0], 0.04, 0.04, LOOK)
+    const b = new Blend(1)
+    for (const p of [thigh, shin, pole]) b.add(p)
+    b.chain([thigh, shin], [0, 0.03])
+    b.finalize()
+    const at = (p: V3): number => Math.min(smin(thigh.sdf(p[0], p[1], p[2]), shin.sdf(p[0], p[1], p[2]), 0.03), pole.sdf(p[0], p[1], p[2]))
+    expect(b.prepare(cam)).toBe(true)
+    const o: V3 = [cam.ox, cam.oy, cam.oz]
+    const rows = [0, 0, 0] // 第一列、中間、最後一列各碰到幾格
+    for (let j = 0; j < H; j++) {
+      for (let i = 0; i < W; i++) {
+        const idx = j * W + i
+        const d: V3 = [cam.rays[3 * idx], cam.rays[3 * idx + 1], cam.rays[3 * idx + 2]]
+        const t = b.trace(d[0], d[1], d[2], i, j, Infinity, epsK)
+        if (minAlong(at, o, d, 1.6, 3.4) < -0.002) expect(t, `第 ${j} 列第 ${i} 欄`).toBeGreaterThan(0)
+        if (t >= 0) rows[j === 0 ? 0 : j === H - 1 ? 2 : 1]++
+      }
+    }
+    // 棍子在第一列、棍子和小腿在最後一列都要有
+    expect(rows[0]).toBeGreaterThanOrEqual(1)
+    expect(rows[2]).toBeGreaterThanOrEqual(3)
+  })
 })

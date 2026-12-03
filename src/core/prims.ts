@@ -49,6 +49,8 @@ export interface Look {
   /** 哪個東西（一個人、一顆球）：跟隔壁格子不同就描邊（輪廓）。預設跟 group 一樣 */
   obj?: number
   shadow?: boolean // 會不會投下影子，預設會
+  /** 在別人（或自己身上別的地方）的影子裡，主燈還照得到幾成：0 = 全黑的影子（預設） */
+  shadowLit?: number
   tex?: TexFn | null
   basis?: Basis | null // 紋理用的方向（球的縫線、背號）
 }
@@ -86,6 +88,7 @@ export class Prim {
   group = 0
   obj = 0
   shadow = true
+  shadowLit = 0
   tex: TexFn | null = null
   basis: Basis | null = null
   /** 給紋理用的任意資料（例如背號） */
@@ -104,6 +107,7 @@ export class Prim {
     this.group = look.group
     this.obj = look.obj ?? look.group
     this.shadow = look.shadow ?? true
+    this.shadowLit = look.shadowLit ?? 0
     this.tex = look.tex ?? null
     this.basis = look.basis ?? null
     return this

@@ -2,7 +2,7 @@
  * 導播：決定現在是哪個鏡頭、鏡頭擺在哪裡，再把這個時間點場上的東西（四個人、球、球棒）擺好。
  *
  *   S1 投手背面        從投手背後慢慢推近
- *   S2 握球特寫        垂在腿邊的右手換握法（之後遊戲的「選球」）
+ *   S2 握球特寫        換握法（之後遊戲的「選球」）：投手低頭看胸前的球、看到手背（投手視角），或球藏在後腰、從正面看（見 GripView）
  *   S3 中外野轉播視角  投手半身在左下，打者、捕手、主審在後面；投手開始投球
  *   S4 放球特寫        鏡頭從轉播視角一路飛到投手的手旁邊，慢動作看手指放球
  *   S5 跟著球飛        鏡頭跟在球後面，飛到三分之二的地方停下來
@@ -11,15 +11,16 @@
  * 直式、橫式畫面用不同的取景（照畫面比例內插），見 core/camera.ts。
  */
 import {
-  BATTER_LOOK, CATCHER_LOOK, P_DELIVERY, PITCHER_LOOK, UMP_LOOK, batterTrack, catcherTrack, pitcherPose, umpTrack,
+  BATTER_LOOK, buildBat, CATCHER_LOOK, onBat, P_DELIVERY, PITCHER_LOOK, POV_EYE, UMP_LOOK, batterTrack, catcherTrack, pitcherPose, umpTrack,
   type BatterPose,
 } from './actors'
 import { sample, type Key } from './anim'
 import { BALL_R, ballPrim } from './ball'
 import type { CamSpec, Camera } from './camera'
-import { buildFigure, glove, handAxes, skeleton, type Pose } from './figure'
+import { buildFigure, glove, handAxes, simpleHand, skeleton, type Pose } from './figure'
+import { Z_BACK } from './field'
 import { ASPECT, MAT } from './grid'
-import { buildHand, type HandState } from './hand'
+import { buildHand, gripByKey, type HandState } from './hand'
 import {
   GRIP_DOWN, GRIP_LIFT, GRIP_SET, GRIP_TURN, ballDir, ballOrient, ballPos, flightU, heldBall, type Plan,
 } from './pitch'
@@ -84,7 +85,7 @@ export function makeCast(p: Plan): Cast {
     catcher: catcherTrack(p.wCatch, mitt),
     ump: umpTrack(p.wCatch),
     mitt,
-    releaseHand: heldBall(p.wRelease, p.to).hand,
+    releaseHand: heldBall(p.wRelease, p.to, p.view).hand,
   }
 }
 
@@ -108,28 +109,68 @@ function mixCam(a: CamSpec, b: CamSpec, t: number): CamSpec {
 const pick = (land: CamSpec, port: CamSpec, pf: number): CamSpec => mixCam(land, port, pf)
 
 // ── 各鏡頭的取景 ──────────────────────────────────────────────────
+/** 投手背面的鏡頭跟著投手的身高往上（投手是 191 公分；鏡頭原本是照 183 公分、膝蓋半蹲的投手架的） */
+const BACK_UP = 0.1
+
 function camBack(w: number, pf: number): CamSpec {
   const e = smoother(span(w, 0, 3.0))
+  const up = (s: CamSpec): CamSpec => ({ ...s, pos: [s.pos[0], s.pos[1] + BACK_UP, s.pos[2]], look: [s.look[0], s.look[1] + BACK_UP, s.look[2]] })
   const land = mixCam(
-    { pos: [1.15, 1.95, -6.2], look: [0.25, 1.3, 0.8], box: [1.35, 1.05] },
-    { pos: [0.8, 1.62, -3.0], look: [0.25, 1.28, 0.6], box: [0.82, 0.62] },
+    up({ pos: [1.15, 1.95, -6.2], look: [0.25, 1.3, 0.8], box: [1.35, 1.05] }),
+    up({ pos: [0.8, 1.62, -3.0], look: [0.25, 1.28, 0.6], box: [0.82, 0.62] }),
     e,
   )
   const port = mixCam(
-    { pos: [1.0, 2.0, -6.4], look: [0.15, 1.35, 0.8], box: [0.85, 1.6] },
-    { pos: [0.7, 1.65, -3.2], look: [0.15, 1.3, 0.6], box: [0.55, 1.0] },
+    up({ pos: [1.0, 2.0, -6.4], look: [0.15, 1.35, 0.8], box: [0.85, 1.6] }),
+    up({ pos: [0.7, 1.65, -3.2], look: [0.15, 1.3, 0.6], box: [0.55, 1.0] }),
     e,
   )
   return pick(land, port, pf)
 }
 
-/** 握球特寫：鏡頭在手的後方（掌心那一側）看著球，慢慢繞一點 */
-function camGrip(w: number, ball: V3, hand: Basis, pf: number): CamSpec {
+/**
+ * 鏡頭對著手上固定的一點（手的座標）：四縫線的球心。對著手、不是對著球：變速球的球塞得比較深、偏小指那側，
+ * 跟著球的話整隻手會往左推，大拇指和食指圍的圈被切掉一半（其他球種的球都在這裡，畫面不變）。
+ * 景深也從這一點算：手套放在這一點後面，從球算的話變速球的焦點遠 1.3 公分，食指旁邊露出來的手套沒有變暗
+ */
+const POV_AT: V3 = gripByKey('four').ball
+/** 看的那一點（手的座標，從 POV_AT）：往指尖那邊 1.5 公分，球和壓在上面的兩根手指在畫面中間，下面少一點袖子 */
+const POV_LOOK: V3 = [0, 0.015, 0]
+
+/**
+ * 握球特寫（投手視角）：投手把球拿在胸前、手背朝自己、低頭看，鏡頭就在投手眼睛看下去的那條線上（手的 POV_EYE 方向）。
+ * 從手背、大拇指那側看過去：食指、中指壓在球上，球從食指和大拇指之間露出來，看得到手指旁邊的縫線。
+ * 手在畫面上是正的（手指朝上），鏡頭不轉；球和手後面整片是張開的手套，景深外又變暗，背景很乾淨。
+ * 球在左邊、手背在右邊；慢慢推近一點（框從 1.1 倍縮到 1 倍）。
+ */
+function camGripPov(w: number, at: V3, hand: Basis, pf: number): CamSpec {
+  const e = smoother(span(w, 3.0, 6.3))
+  const pos = madd(at, toWorld(hand, POV_EYE), 0.28)
+  const look = add(at, toWorld(hand, POV_LOOK))
+  const k = lerp1(1.1, 1, e)
+  return pick({ pos, look, box: [0.084 * k, 0.06 * k] }, { pos, look, box: [0.06 * k, 0.084 * k] }, pf)
+}
+
+/**
+ * 握球特寫（正面，第一版）：鏡頭在掌心那一側（從捕手那邊看過去的正面）看著球，慢慢繞一點。
+ * 手藏在後腰、手指是橫的，鏡頭跟著轉到手指朝上（背景的褲子、光的方向也跟著轉了 90 度）。
+ */
+function camGripFront(w: number, ball: V3, hand: Basis, pf: number): CamSpec {
   const e = smoother(span(w, 3.0, 6.3))
   const off: V3 = [lerp1(0.1, 0.02, e), lerp1(0.06, 0.0, e), 0.27]
   const pos = add(ball, toWorld(hand, off))
-  const look = add(ball, toWorld(hand, [0.004, 0.012, 0]))
-  return pick({ pos, look, box: [0.12, 0.085], roll: 0 }, { pos, look, box: [0.085, 0.12], roll: 0 }, pf)
+  const look = add(ball, toWorld(hand, [0.004, 0.006, 0]))
+  const roll = rollUp(pos, look, hand.y)
+  return pick({ pos, look, box: [0.12, 0.085], roll }, { pos, look, box: [0.085, 0.12], roll }, pf)
+}
+
+/** 鏡頭要轉多少（CamSpec.roll），畫面的上方才會是 up 的方向（照 Camera.set() 的算法） */
+function rollUp(pos: V3, look: V3, up: V3): number {
+  const f = norm(sub(look, pos))
+  const r = norm(cross([0, 1, 0], f))
+  const u = cross(f, r)
+  const want = sub(up, scale(f, dot(up, f)))
+  return Math.atan2(dot(cross(f, u), want), dot(u, want))
 }
 
 /**
@@ -197,8 +238,8 @@ function camRelease(hand: V3, pf: number): CamSpec {
 const TRAIL_BACK = 0.42 // 跟拍時鏡頭在球後面多遠
 const STOP_U = 2 / 3 // 鏡頭停在飛行的三分之二
 const STOP_SOFT = 0.07 // 快到的時候慢慢停（這一段距離裡減速）
-const PLATE_LOOK: V3 = [0.32, 0.98, 18.2] // 停下來以後看的地方（打者、捕手、主審）
-const PLATE_LOOK_P: V3 = [0.48, 1.12, 18.2] // 直式：畫面窄，往打者那邊靠、看高一點（少一點地面）
+const PLATE_LOOK: V3 = [0.38, 0.98, 18.2] // 停下來以後看的地方（打者、捕手、主審）
+const PLATE_LOOK_P: V3 = [0.54, 1.12, 18.2] // 直式：畫面窄，往打者那邊靠、看高一點（少一點地面）
 
 /** 鏡頭的飛行進度：跟著球，接近三分之二時平順地減速停下 */
 function camU(u: number): number {
@@ -231,7 +272,7 @@ export function direct(p: Plan, cast: Cast, w: number, cam: Camera, W: number, H
   const shots = shotList(p)
   const shot = shots.find((s) => w < s.w1) ?? shots[shots.length - 1]
   const pf = portraitness(W, H)
-  const pose = pitcherPose(w)
+  const pose = pitcherPose(w, p.view)
   const handB = handAxes(pose.handUpR, pose.handFwdR, 1)
 
   // 握法：S2 換握法，之後一直是新的握法
@@ -250,11 +291,13 @@ export function direct(p: Plan, cast: Cast, w: number, cam: Camera, W: number, H
   let spec: CamSpec
   let focus = 0
   const r = p.wRelease
-  const releaseHand = add(pitcherPose(r).handR, [0, 0, 0])
+  const releaseHand = add(pitcherPose(r, p.view).handR, [0, 0, 0])
   if (shot.id === 1) spec = camBack(w, pf)
   else if (shot.id === 2) {
-    spec = camGrip(w, heldPos, handB, pf)
-    focus = dist(spec.pos, heldPos) + 0.05
+    // 鏡頭對著的那一點（投手視角是手上固定的一點，正面是球），景深到它後面 5 公分
+    const at = p.view === 'pov' ? add(pose.handR, toWorld(handB, POV_AT)) : heldPos
+    spec = p.view === 'pov' ? camGripPov(w, at, handB, pf) : camGripFront(w, heldPos, handB, pf)
+    focus = dist(spec.pos, at) + 0.05
   } else if (shot.id === 3) spec = camCenterField(pf)
   else if (shot.id === 4) {
     const e = smoother(span(w, shot.w0, r - 0.03))
@@ -276,6 +319,10 @@ export function direct(p: Plan, cast: Cast, w: number, cam: Camera, W: number, H
       const a = 0.012 * (1 - k) * Math.sin(k * 40)
       spec = { ...spec, pos: add(spec.pos, [a, a * 0.6, 0]) }
     }
+    // 景深：對焦在場上（球、打者、捕手、主審都清楚），本壘後方的護牆和觀眾席在景深外（變暗、不描邊）。
+    // 真的鏡頭對焦在幾公尺外的打者時，二十公尺外的觀眾席是糊的；夜間比賽的觀眾席也比燈照著的球場暗。
+    // 鏡頭低，打者的頭剛好疊在觀眾席、跑馬燈前面，不這樣的話頭跟背景亮度差不多，輪廓會糊在一起
+    focus = Z_BACK - spec.pos[2] - 1
   }
   cam.set(W, H, spec)
 
@@ -302,11 +349,12 @@ export function direct(p: Plan, cast: Cast, w: number, cam: Camera, W: number, H
       const st: HandState = released
         ? { ...hs, mix: 1, lift: 0, release: [0, 0, 0], flick: span(w, r, r + 0.06) }
         : w > P_DELIVERY ? { ...hs, mix: 1, lift: 0 } : hs
-      buildHand(pose.handR, handB, st, 16 + 7, prims, !released)
+      buildHand(pose.handR, handB, st, 16 + 7, prims, !released, blends)
     } else {
-      const sk = skeleton(pose)
-      prims.push(Prim.ellipsoid(madd(pose.handR, sk.handR.y, 0.02), sk.handR, [0.045, 0.085, 0.028], { mat: MAT.SKIN, albedo: 0.78, group: 16 + 2, obj: 16 }))
-      if (!released) prims.push(ballPrim(heldBall(w, w > P_DELIVERY ? p.to : (hs.mix > 0.5 ? p.to : p.from)).pos, handB, 16 + 8))
+      const hand = simpleHand(pose.handR, skeleton(pose, PITCHER_LOOK.build).handR, 16 + 2)
+      hand.obj = 16
+      prims.push(hand)
+      if (!released) prims.push(ballPrim(heldBall(w, w > P_DELIVERY ? p.to : (hs.mix > 0.5 ? p.to : p.from), p.view).pos, handB, 16 + 8))
     }
   })
 
@@ -334,23 +382,9 @@ export function direct(p: Plan, cast: Cast, w: number, cam: Camera, W: number, H
   const bp0 = alive(sample(cast.batter, w), w, 2, bAlive, ['bat'])
   const waggle = bAlive * 0.07
   const bp = { ...bp0, batUp: norm(add(bp0.batUp, [waggle * Math.sin(w * 2.3), 0, waggle * Math.cos(w * 2.3)])) }
-  const batDir = norm(bp.batUp)
-  const knob = bp.bat
-  const side = norm(cross(batDir, [0, 1, 0.001]))
-  const batterPose: Pose = {
-    ...bp,
-    handL: madd(knob, batDir, 0.06),
-    handR: madd(knob, batDir, 0.14),
-    handUpR: side, handUpL: scale(side, -1), handFwdR: batDir, handFwdL: batDir,
-  }
   add2(() => {
-    buildFigure(batterPose, BATTER_LOOK, { group: 32, blends }, prims)
-    const look = { mat: MAT.BAT, albedo: 0.85, gloss: 0.35, group: 32 + 7 }
-    prims.push(Prim.sphere(knob, 0.024, look))
-    const mid = madd(knob, batDir, 0.42)
-    const end = madd(knob, batDir, 0.86)
-    prims.push(Prim.cone(knob, mid, 0.0145, 0.018, look))
-    prims.push(Prim.cone(mid, end, 0.018, 0.033, look))
+    buildFigure(onBat(bp), BATTER_LOOK, { group: 32, blends, fists: true }, prims)
+    const { knob, end } = buildBat(bp, 32 + 7, prims)
     lines.push({ a: knob, b: end, r: 0.03, mat: MAT.BAT, v: 0.8 })
   })
 

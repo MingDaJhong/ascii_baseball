@@ -224,29 +224,27 @@ export class Blend {
       const box = this.box
       box[b] = box[b + 1] = 0
       if (p.kind === CONE) {
-        // 圓錐膠囊 = 兩端兩顆球的凸包：兩顆球在畫面上的範圍合起來（比外接球緊很多，手腳斜的時候差很多）
+        // 圓錐膠囊 = 兩端兩顆球的凸包：兩顆球在畫面上的範圍合起來（比外接球緊很多，手腳斜的時候差很多）。
+        // 要先合再切到畫面裡：一端整顆在畫面外（例如腳踝在畫面下緣外面）時，先切的話那顆球就沒了，
+        // 範圍只剩膝蓋那顆，膝蓋到畫面邊緣那段腿就不會打光線，露出後面的草地。
+        // 有一端在鏡頭後面就改用外接球
         const mg = this.margin[m]
-        let a0 = cam.W
-        let a1 = 0
-        let b0 = cam.H
-        let b1 = 0
-        if (cam.sphereBox(p.cx, p.cy, p.cz, p.r + mg)) {
-          a0 = BOX[0]
-          a1 = BOX[1]
-          b0 = BOX[2]
-          b1 = BOX[3]
+        let ok = false
+        if (cam.sphereBox(p.cx, p.cy, p.cz, p.r + mg, false)) {
+          const a0 = BOX[0]
+          const a1 = BOX[1]
+          const b0 = BOX[2]
+          const b1 = BOX[3]
+          if (cam.sphereBox(p.bx, p.by, p.bz, p.rb + mg, false)) {
+            BOX[0] = Math.max(0, Math.min(a0, BOX[0]))
+            BOX[1] = Math.min(cam.W, Math.max(a1, BOX[1]))
+            BOX[2] = Math.max(0, Math.min(b0, BOX[2]))
+            BOX[3] = Math.min(cam.H, Math.max(b1, BOX[3]))
+            if (BOX[0] >= BOX[1] || BOX[2] >= BOX[3]) continue
+            ok = true
+          }
         }
-        if (cam.sphereBox(p.bx, p.by, p.bz, p.rb + mg)) {
-          a0 = Math.min(a0, BOX[0])
-          a1 = Math.max(a1, BOX[1])
-          b0 = Math.min(b0, BOX[2])
-          b1 = Math.max(b1, BOX[3])
-        }
-        if (a0 >= a1 || b0 >= b1) continue
-        BOX[0] = a0
-        BOX[1] = a1
-        BOX[2] = b0
-        BOX[3] = b1
+        if (!ok && !cam.sphereBox(p.bcx, p.bcy, p.bcz, R)) continue
       } else if (!cam.sphereBox(p.bcx, p.bcy, p.bcz, R)) continue
       box[b] = BOX[0]
       box[b + 1] = BOX[1]

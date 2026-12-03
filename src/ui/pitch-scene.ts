@@ -1,12 +1,14 @@
 /**
  * 投球動畫的畫面：ASCII 畫面 + 轉播風格的小字（記分板、鏡頭名稱、字幕）+ 下面的控制列。
  *
- *   鍵盤  空白鍵 播放／暫停、← → 上一個／下一個鏡頭、1～5 選下一球的球種、S 慢動作、R 從頭、C G V 畫面設定
+ *   鍵盤  空白鍵 播放／暫停、← → 上一個／下一個鏡頭、1～5 選下一球的球種、S 慢動作、R 從頭、
+ *         P 握球特寫的拍法（投手視角／正面）、C G V 畫面設定
  *   觸控  下面的按鈕；點時間軸跳到那個鏡頭
  *
  * 網址參數（除錯、截圖用）：?shot=3 從第 3 個鏡頭開始、?t=12.5 從第幾秒開始、?w=8.9 從比賽時間第幾秒開始、
- * ?pause 暫停、?pitch=curve 球種、?cols=100 最多幾欄（字比較大）、?debug 顯示每格花多久
+ * ?pause 暫停、?pitch=curve 球種、?grip=front 握球特寫用正面的拍法、?cols=100 最多幾欄（字比較大）、?debug 顯示每格花多久
  */
+import { GRIP_VIEWS, type GripView } from '../core/actors'
 import { Camera } from '../core/camera'
 import { direct, makeCast, shotList, type Cast, type Shot } from '../core/director'
 import { CHARS, putBanner } from '../core/grid'
@@ -20,6 +22,7 @@ import { Stage, h, setText } from './stage'
 
 const GLYPHS = ' .-:;+=cx*oXaO#@()/\\_|^!<>v'
 const SPEEDS = [1, 0.5, 0.25]
+const VIEW_NAME: Record<GripView, string> = { pov: '握球 投手視角', front: '握球 正面' }
 
 export class PitchScene {
   readonly root: HTMLElement
@@ -34,6 +37,7 @@ export class PitchScene {
   private playing = true
   private speed = 0
   private next: Grip | null = null // 玩家選的下一球
+  private view: GripView = 'pov' // 握球特寫的拍法
   private pitchNo = 1
   private debug: boolean
   private ms = 0
@@ -52,6 +56,7 @@ export class PitchScene {
   private playBtn = h('button', { class: 'btn icon', 'aria-label': '播放／暫停' })
   private speedBtn = h('button', { class: 'btn' })
   private pitchBtns: HTMLButtonElement[] = []
+  private viewBtn = h('button', { class: 'btn small', title: 'P：握球特寫的拍法' })
   private lookBtn = h('button', { class: 'btn small' })
   private glowBtn = h('button', { class: 'btn small' })
   private crtBtn = h('button', { class: 'btn small' })
@@ -62,7 +67,9 @@ export class PitchScene {
     this.debug = q.has('debug')
     if (q.has('cols')) this.maxCols = Math.max(40, Number(q.get('cols')) || 220)
     const first = gripByKey(q.get('pitch') ?? 'curve')
-    this.plan = makePlan(GRIPS[0], first)
+    const v = q.get('grip') as GripView | null
+    if (v && GRIP_VIEWS.includes(v)) this.view = v
+    this.plan = makePlan(GRIPS[0], first, this.view)
     this.cast = makeCast(this.plan)
     this.shots = shotList(this.plan)
     if (q.has('t')) this.t = Number(q.get('t')) || 0
@@ -87,7 +94,7 @@ export class PitchScene {
       h('div', { class: 'row' },
         h('div', { class: 'group' }, prev, this.playBtn, nextBtn, this.speedBtn),
         pitches,
-        h('div', { class: 'group display' }, this.lookBtn, this.glowBtn, this.crtBtn)))
+        h('div', { class: 'group display' }, this.viewBtn, this.lookBtn, this.glowBtn, this.crtBtn)))
     const hud = h('div', { class: 'hud' },
       h('div', { class: 'top' },
         h('div', { class: 'bug-wrap' }, this.score),
@@ -101,6 +108,7 @@ export class PitchScene {
     bindButton(nextBtn, () => this.jump(1))
     bindButton(this.playBtn, () => this.toggle())
     bindButton(this.speedBtn, () => this.cycleSpeed())
+    bindButton(this.viewBtn, () => this.cycleView())
     bindButton(this.lookBtn, () => cycleLook())
     bindButton(this.glowBtn, () => toggleGlow())
     bindButton(this.crtBtn, () => toggleCrt())
@@ -132,6 +140,7 @@ export class PitchScene {
   private syncButtons(): void {
     setText(this.playBtn, this.playing ? '❚❚' : '▶')
     setText(this.speedBtn, `${SPEEDS[this.speed]}×`)
+    setText(this.viewBtn, VIEW_NAME[this.view])
     setText(this.lookBtn, LOOK_NAME[display.look])
     setText(this.glowBtn, display.glow ? '光暈 開' : '光暈 關')
     setText(this.crtBtn, display.crt ? 'CRT 開' : 'CRT 關')
@@ -151,12 +160,20 @@ export class PitchScene {
   }
 
   private newPitch(to: Grip): void {
-    this.plan = makePlan(this.plan.to, to)
+    this.plan = makePlan(this.plan.to, to, this.view)
     this.cast = makeCast(this.plan)
     this.shots = shotList(this.plan)
     this.buildTimeline()
     this.next = null
     this.pitchNo++
+  }
+
+  /** 換握球特寫的拍法：同一球、同一個時間點，馬上看得到另一種拍法（比較用） */
+  private cycleView(): void {
+    this.view = GRIP_VIEWS[(GRIP_VIEWS.indexOf(this.view) + 1) % GRIP_VIEWS.length]
+    this.plan = makePlan(this.plan.from, this.plan.to, this.view)
+    this.cast = makeCast(this.plan)
+    this.syncButtons()
   }
 
   private toggle(): void {
@@ -189,6 +206,7 @@ export class PitchScene {
     else if (name === 's') this.cycleSpeed()
     else if (name === 'r') this.t = 0
     else if (name >= '1' && name <= String(GRIPS.length)) this.choose(GRIPS[Number(name) - 1])
+    else if (name === 'p') this.cycleView()
     else if (name === 'c') cycleLook()
     else if (name === 'g') toggleGlow()
     else if (name === 'v' && getWebGL()) toggleCrt()

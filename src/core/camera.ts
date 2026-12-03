@@ -129,8 +129,9 @@ export class Camera {
   /**
    * 中心 (x, y, z)、半徑 r 的球在畫面上蓋住哪些格子：寫到 BOX（i0, i1, j0, j1，右、下不含）。
    * 看不到回傳 false；鏡頭在球裡面（或很近）就是整個畫面。
+   * clip = false：不切到畫面裡面，在畫面外也照樣寫（只有在鏡頭後面才回傳 false），給要把幾顆球的範圍合起來的人用
    */
-  sphereBox(x: number, y: number, z: number, r: number): boolean {
+  sphereBox(x: number, y: number, z: number, r: number, clip = true): boolean {
     const vx = x - this.ox
     const vy = y - this.oy
     const vz = z - this.oz
@@ -150,6 +151,13 @@ export class Camera {
     const col = this.cx + (xc / zc) * this.focal * ASPECT
     const row = this.cy - (yc / zc) * this.focal
     const rr = (r / zn) * this.focal * (1 + Math.hypot(xc, yc) / zc) + 1
+    if (!clip) {
+      BOX[0] = Math.floor(col - rr * ASPECT)
+      BOX[1] = Math.ceil(col + rr * ASPECT) + 1
+      BOX[2] = Math.floor(row - rr)
+      BOX[3] = Math.ceil(row + rr) + 1
+      return true
+    }
     const i0 = Math.max(0, Math.floor(col - rr * ASPECT))
     const i1 = Math.min(this.W, Math.ceil(col + rr * ASPECT) + 1)
     const j0 = Math.max(0, Math.floor(row - rr))
