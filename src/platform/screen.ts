@@ -109,8 +109,9 @@ export class AsciiScreen {
   private glyphs: string // 圖集前面的欄：每個字照字面畫
   private ramp: string
   private ink: readonly number[] | undefined
-  private colLit = new Int16Array(128).fill(-1) // ASCII 字元 → 圖集裡的第幾欄（照字面）
-  private colRamp = new Int16Array(128).fill(-1) // 亮度字元 → 圖集裡的第幾欄（校正過的）
+  // 字碼 → 圖集裡的第幾欄（-1 = 圖集裡沒有）。輪廓的字有 ASCII 以外的（core/edge.ts 的 ¯），所以整個 BMP 都查得到
+  private colLit = new Int16Array(0x10000).fill(-1) // 照字面
+  private colRamp = new Int16Array(0x10000).fill(-1) // 亮度字元（校正過的）
   private light = new Float32Array(0) // 圖集每一格發出多少光（墨水量 × 亮度，最濃的字全白 = 1）
   private pal = new Uint8Array(MAT_COUNT * 3) // 每種東西的顏色
   private fontCss = ''
@@ -256,12 +257,12 @@ export class AsciiScreen {
     this.colLit.fill(-1)
     for (let k = 0; k < G; k++) {
       const code = glyphs.charCodeAt(k)
-      if (code < 128) this.colLit[code] = k
+      this.colLit[code] = k
     }
     this.colRamp.set(this.colLit)
     for (let k = 1; k < R; k++) {
       const code = ramp.charCodeAt(k)
-      if (code < 128) this.colRamp[code] = G + k
+      this.colRamp[code] = G + k
     }
     this.atlasVersion++
   }
@@ -288,7 +289,7 @@ export class AsciiScreen {
       const c = chars[idx]
       const m = mat[idx]
       const row = tone ? TONE_ROW[tone[idx] + 1] : DEFAULT_ROW
-      const col = c !== 32 && c !== 0 && c < 128 ? (m & LITERAL ? colLit : colRamp)[c] : -1
+      const col = c !== 32 && c !== 0 ? (m & LITERAL ? colLit : colRamp)[c] : -1
       const q = 4 * idx
       cells[q] = col >= 0 ? col : 255
       cells[q + 1] = row
@@ -367,7 +368,7 @@ export class AsciiScreen {
         let L = 0
         if (c !== 32 && c !== 0) {
           const row = tone ? TONE_ROW[tone[idx] + 1] : DEFAULT_ROW
-          const col = c < 128 ? (m & LITERAL ? colLit : colRamp)[c] : -1
+          const col = (m & LITERAL ? colLit : colRamp)[c]
           if (col >= 0) {
             ctx.drawImage(atlas, col * cw, row * ch, cw, ch, i * cw, y, cw, ch)
             L = light[col * ROWS + row]

@@ -10,6 +10,7 @@ import { buildFigure, K, type Outfit, type Pose } from '../src/core/figure'
 import { MAT } from '../src/core/grid'
 import type { Blend } from '../src/core/blend'
 import type { Prim } from '../src/core/prims'
+import { DEFAULT_EDGE, type EdgeStyle } from '../src/core/edge'
 import { render } from '../src/core/raycast'
 import { add, type V3 } from '../src/core/vec'
 
@@ -39,7 +40,7 @@ const outs = views.map(([, off]) => {
   const cam = new Camera()
   const spec: CamSpec = { pos: add(c, off), look: c, box: [0.62, 1.12] }
   cam.set(W, H, spec)
-  const g = render(cam, { prims, blends, shadowGroups: process.env.NOSHADOW ? [] : [prims], time: 0, focus: 0, dots: [], lines: [] }, false)
+  const g = render(cam, { prims, blends, shadowGroups: process.env.NOSHADOW ? [] : [prims], time: 0, focus: 0, dots: [], lines: [] }, false, (process.env.EDGE as EdgeStyle | undefined) ?? DEFAULT_EDGE)
   // 背景（地面、觀眾席…）清掉，只留人
   for (let k = 0; k < g.mat.length; k++) if (g.mat[k] < MAT.FLASH + 1 || g.mat[k] === MAT.LIGHT) g.chars[k] = 32
   return g.lines()

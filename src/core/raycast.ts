@@ -6,12 +6,13 @@
  *      人的身體：平滑接起來的距離場（core/blend.ts），一步一步逼近表面，關節才不會一節一節的
  *   3. 打光：一盞主燈（球場的燈，從中外野那一側的高處照過來）＋環境光＋邊緣光，加上影子（往燈的方向再打一條視線）
  *   4. 輪廓：跟隔壁格子是不同東西（或同一個人但前後有落差，例如手臂擋在身體前面）的格子再細分成 2 × 4 條視線，
- *      亮度取平均，並依物體蓋住格子的哪一邊換成描邊字元 ( ) / \ _ -
+ *      亮度取平均；再打 4 × 8 個點看輪廓線在格子裡的哪裡、往哪裡走，換成筆畫剛好在那裡的字 ' - . _ | / \（core/edge.ts）
  *   5. 太小的東西（遠處的球）至少畫一個字、太細的東西（遠處的球棒）畫成線，才不會在格子之間消失
  *   6. 亮度 → 字元（灰階模式再加上每個字的亮暗），mat → 顏色
  */
 import type { Blend } from './blend'
 import { BOX, Camera, P } from './camera'
+import { DEFAULT_EDGE, EDGE_ALL, EDGE_WX, EDGE_WY, edgeChar, type EdgeStyle } from './edge'
 import { BG, traceBackground } from './field'
 import { ASPECT, CHAR_CODES, CHARS, GRAY_OF, Grid, LITERAL, MAT, TONE_B, TONE_K, TONE_MAX, TONE_RES } from './grid'
 import { N, Prim, SHADE } from './prims'
@@ -77,8 +78,8 @@ const C_UNDER = 95 // _
 const C_DASH = 45 // -
 const C_BAR = 124 // |
 
-/** 依照物體蓋住格子的哪一邊挑描邊的字元（cx, cy 是被蓋住的取樣點的平均位置，cov 是蓋住幾成）；不描邊回傳 0 */
-function edgeGlyph(cx: number, cy: number, cov: number): number {
+/** 舊的描邊（edges = 'old'）：依照物體蓋住格子的哪一邊挑描邊的字元（cx, cy 是被蓋住的取樣點的平均位置，cov 是蓋住幾成）；不描邊回傳 0 */
+function oldGlyph(cx: number, cy: number, cov: number): number {
   if (cx * cx + cy * cy < 0.004) return 0
   const ang = (Math.atan2(-cy, cx) * 180) / Math.PI // 0° = 物體在右邊，90° = 物體在上面
   if (ang >= -22.5 && ang < 22.5) return C_OPEN
@@ -105,6 +106,16 @@ class Scratch {
   edge = new Uint8Array(0)
   boxes = new Int32Array(0)
   sharp = new Uint8Array(0)
+  // 描邊的格子：第幾個細分的（-1 = 沒細分）、要挑輪廓字的格子
+  slot = new Int32Array(0)
+  todo = new Int32Array(0)
+  // 細分的取樣點（每格 NS 個，照 slot 排）：打到的形狀、東西、部位、距離、亮度、材質
+  sp = new Int32Array(0)
+  so = new Int32Array(0)
+  sg = new Int32Array(0)
+  sd = new Float64Array(0)
+  sv = new Float32Array(0)
+  sm = new Uint8Array(0)
 
   ensure(n: number, prims: number): void {
     if (this.n !== n) {
@@ -120,11 +131,30 @@ class Scratch {
       this.solid = new Uint8Array(n)
       this.soft = new Uint8Array(n)
       this.edge = new Uint8Array(n)
+      this.slot = new Int32Array(n)
+      this.todo = new Int32Array(n)
     }
     if (this.boxes.length < prims * 4) {
       this.boxes = new Int32Array(prims * 8)
       this.sharp = new Uint8Array(prims * 2)
     }
+  }
+
+  /** 細分的取樣點至少放得下 slots 格（不夠就加大，已經記的留著） */
+  room(slots: number): void {
+    if (this.sp.length >= slots * NS) return
+    const m = Math.max(slots, 2 * this.sp.length / NS, 256) * NS
+    const grow = <T extends Int32Array | Float64Array | Float32Array | Uint8Array>(a: T, make: (len: number) => T): T => {
+      const b = make(m)
+      b.set(a as never)
+      return b
+    }
+    this.sp = grow(this.sp, (len) => new Int32Array(len))
+    this.so = grow(this.so, (len) => new Int32Array(len))
+    this.sg = grow(this.sg, (len) => new Int32Array(len))
+    this.sd = grow(this.sd, (len) => new Float64Array(len))
+    this.sv = grow(this.sv, (len) => new Float32Array(len))
+    this.sm = grow(this.sm, (len) => new Uint8Array(len))
   }
 }
 const S = new Scratch()
@@ -276,8 +306,19 @@ function shadeBackground(world: World, ox: number, oy: number, oz: number, dx: n
 
 const RAY = new Float64Array(3)
 
-/** 畫一格。tone = true 是灰階模式（每個字再調亮暗），false 是單色 */
-export function render(cam: Camera, world: World, tone = true): Grid {
+// 輪廓的窗格（edge.ts）：4 × 6 個取樣點，中間 2 × 4 個是這格自己的
+const WIN_X = EDGE_WX.length
+const WIN_Y = EDGE_WY.length
+const WIN_N = WIN_X * WIN_Y
+const WIN_OWN: number[] = []
+for (let b = 1; b < WIN_Y - 1; b++) for (let a = 1; a < WIN_X - 1; a++) WIN_OWN.push(b * WIN_X + a)
+const WQ = new Int32Array(WIN_N)
+
+/**
+ * 畫一格。tone = true 是灰階模式（每個字再調亮暗），false 是單色。
+ * edges：輪廓的字怎麼挑（edge.ts；'old' 是舊的做法，只看蓋住的那一邊挑 ( ) / \ _ -、畫在格子正中間）
+ */
+export function render(cam: Camera, world: World, tone = true, edges: EdgeStyle = DEFAULT_EDGE): Grid {
   const { W, H, rays } = cam
   const n = W * H
   const prims = world.prims
@@ -395,26 +436,29 @@ export function render(cam: Camera, world: World, tone = true): Grid {
   }
 
   // 4. 輪廓：跟隔壁是不同東西、或同一個人不同部位但前後有落差的格子，再細分成 8 條視線
-  //    （平滑接起來的關節前後是連著的，就不描邊；手臂擋在身體前面才描）
+  //    （平滑接起來的關節前後是連著的，就不描邊；手臂擋在身體前面才描）。
+  //    每條視線打到什麼記下來（SMP），輪廓的字等全部打完再挑：要用到隔壁格子的取樣點（edge.ts）
   const differs = (a: number, b: number, across: boolean): boolean =>
     oid[a] !== oid[b] || (gid[a] !== gid[b] && broken(a, b, across, rays, depth, nrm, cellK))
   const near: number[] = []
   const nearB: Blend[] = []
-  const sv = new Float32Array(NS)
-  const sg = new Int32Array(NS)
-  const so = new Int32Array(NS)
-  const sp = new Int32Array(NS)
-  const sd = new Float64Array(NS)
-  const sm = new Uint8Array(NS)
   const rp: Prim[] = []
   const rv = new Float32Array(NS)
   const rm = new Uint8Array(NS)
+  const { slot, todo } = S
+  let nSlot = 0
+  let nTodo = 0
   for (let j = 0; j < H; j++) {
     for (let i = 0; i < W; i++) {
       const idx = j * W + i
+      slot[idx] = -1
       if (!((i > 0 && differs(idx, idx - 1, true)) || (i < W - 1 && differs(idx, idx + 1, true))
         || (j > 0 && differs(idx, idx - W, false)) || (j < H - 1 && differs(idx, idx + W, false)))) continue
-      if (soft[idx] && pid[idx] < 0) continue // 景深外的背景不用細分
+      if (soft[idx] && pid[idx] < 0) {
+        // 景深外的背景不用細分（但隔壁清楚的東西，輪廓可能剛好在這格的邊上，字還是要挑）
+        if (edges !== 'old') todo[nTodo++] = idx
+        continue
+      }
       edge[idx] = 1
       glyph[idx] = 0 // 紋理的字（針腳）只畫在整格都是同一個東西的地方
       near.length = 0
@@ -435,6 +479,10 @@ export function render(cam: Camera, world: World, tone = true): Grid {
         }
         if (seen) nearB.push(b)
       }
+      S.room(nSlot + 1)
+      const { sv, sg, so, sp, sd, sm } = S
+      slot[idx] = nSlot
+      const q0 = nSlot++ * NS
       let reuse = 0 // 這格裡平滑身體打過光的形狀（同一個形狀的取樣點亮度差不多，不用每個都打光、算影子）
       for (let s = 0; s < NS; s++) {
         cam.ray(i + SUB[s][0], j + SUB[s][1], RAY)
@@ -459,6 +507,7 @@ export function render(cam: Camera, world: World, tone = true): Grid {
             wb = b
           }
         }
+        const q = q0 + s
         if (wb !== null) {
           const p = wb.prims[wb.dom]
           let k = 0
@@ -473,40 +522,41 @@ export function render(cam: Camera, world: World, tone = true): Grid {
             rm[reuse++] = OUT.mat
           }
           who = p.index
-          sg[s] = p.group
-          so[s] = wb.obj
+          sg[q] = p.group
+          so[q] = wb.obj
         } else if (who >= 0) {
           const p = prims[who]
           shadePrim(world, p, ox + dx * best, oy + dy * best, oz + dz * best, dx, dy, dz)
-          sg[s] = p.group
-          so[s] = p.obj
+          sg[q] = p.group
+          so[q] = p.obj
         } else {
           shadeBackground(world, ox, oy, oz, dx, dy, dz)
-          sg[s] = BG.group
-          so[s] = BG.group
+          sg[q] = BG.group
+          so[q] = BG.group
         }
-        sv[s] = focus > 0 && best > focus ? OUT.v * 0.42 : OUT.v
-        sp[s] = who
-        sd[s] = best
-        sm[s] = OUT.mat
+        sv[q] = focus > 0 && best > focus ? OUT.v * 0.42 : OUT.v
+        sp[q] = who
+        sd[q] = best
+        sm[q] = OUT.mat
       }
       let sum = 0
-      for (let s = 0; s < NS; s++) sum += sv[s]
+      for (let s = 0; s < NS; s++) sum += sv[q0 + s]
       val[idx] = sum / NS
       // 最前面的那個形狀
       let front = -1
       let fd = Infinity
-      for (let s = 0; s < NS; s++) {
-        if (sp[s] >= 0 && sd[s] < fd) {
-          fd = sd[s]
-          front = s
+      for (let q = q0; q < q0 + NS; q++) {
+        if (sp[q] >= 0 && sd[q] < fd) {
+          fd = sd[q]
+          front = q
         }
       }
+      if (edges !== 'old') todo[nTodo++] = idx
       if (front < 0) {
         solid[idx] = 0
         pid[idx] = -1
         // 背景：取最多的那種材質
-        mat[idx] = sm[0]
+        mat[idx] = sm[q0]
         continue
       }
       // 最前面那個東西蓋住哪幾個取樣點：同一個東西、同一個部位（或不同部位但前後連著）
@@ -517,7 +567,8 @@ export function render(cam: Camera, world: World, tone = true): Grid {
       let cx = 0
       let cy = 0
       for (let s = 0; s < NS; s++) {
-        if (sp[s] >= 0 && so[s] === fo && (sg[s] === fg || Math.abs(sd[s] - fd) < tol)) {
+        const q = q0 + s
+        if (sp[q] >= 0 && so[q] === fo && (sg[q] === fg || Math.abs(sd[q] - fd) < tol)) {
           cov++
           cx += SUB_POS[s][0]
           cy += SUB_POS[s][1]
@@ -526,10 +577,86 @@ export function render(cam: Camera, world: World, tone = true): Grid {
       mat[idx] = cov * 2 >= NS ? sm[front] : mat[idx]
       solid[idx] = cov * 2 >= NS ? 1 : 0
       pid[idx] = sp[front]
-      if (sharp[sp[front]] && cov >= 2 && cov <= NS - 2 && !(focus > 0 && fd > focus)) {
-        glyph[idx] = edgeGlyph(cx / cov, cy / cov, cov / NS)
+      if (edges === 'old' && sharp[sp[front]] && cov >= 2 && cov <= NS - 2 && !(focus > 0 && fd > focus)) {
+        glyph[idx] = oldGlyph(cx / cov, cy / cov, cov / NS)
         if (glyph[idx]) mat[idx] = sm[front]
       }
+    }
+  }
+
+  // 4b. 輪廓的字（edge.ts）：這格的 2 × 4 個取樣點，加上隔壁格子靠過來的一圈，排成 4 × 6 的窗格。
+  //     窗格裡第 s 個點在 WQ[s]：細分過的格子是取樣點的編號（≥ 0），沒細分過的（整格都一樣）是 -1 - 那一格
+  if (edges !== 'old') {
+    const { sv, sg, so, sp, sd, sm } = S
+    const primOf = (q: number): number => (q >= 0 ? sp[q] : pid[-1 - q])
+    const objOf = (q: number): number => (q >= 0 ? so[q] : oid[-1 - q])
+    const grpOf = (q: number): number => (q >= 0 ? sg[q] : gid[-1 - q])
+    const tOf = (q: number): number => (q >= 0 ? sd[q] : depth[-1 - q])
+    for (let t = 0; t < nTodo; t++) {
+      const idx = todo[t]
+      const i = idx % W
+      const j = (idx - i) / W
+      for (let b = 0, s = 0; b < WIN_Y; b++) {
+        for (let a = 0; a < WIN_X; a++, s++) {
+          // 窗格的第 0 行是左邊那格的右行、第 3 行是右邊那格的左行，第 1、2 行是這格的；列也一樣。畫面外的用這格最靠近的
+          let ci = i + (a === 0 ? -1 : a === WIN_X - 1 ? 1 : 0)
+          let cj = j + (b === 0 ? -1 : b === WIN_Y - 1 ? 1 : 0)
+          let sx = a === 0 ? 1 : a === WIN_X - 1 ? 0 : a - 1
+          let sy = b === 0 ? 3 : b === WIN_Y - 1 ? 0 : b - 1
+          if (ci < 0 || ci >= W) {
+            ci = i
+            sx = a === 0 ? 0 : 1
+          }
+          if (cj < 0 || cj >= H) {
+            cj = j
+            sy = b === 0 ? 0 : 3
+          }
+          const c = cj * W + ci
+          WQ[s] = slot[c] >= 0 ? slot[c] * NS + sy * 2 + sx : -1 - c
+        }
+      }
+      // 最前面的東西：這格自己的取樣點打到的；都沒打到的話（東西只碰到這格的邊），窗格裡最近的
+      let front = 0
+      let fd = Infinity
+      for (const s of WIN_OWN) {
+        const q = WQ[s]
+        if (primOf(q) >= 0 && tOf(q) < fd) {
+          fd = tOf(q)
+          front = q
+        }
+      }
+      const own = fd < Infinity
+      if (!own) {
+        for (let s = 0; s < WIN_N; s++) {
+          const q = WQ[s]
+          if (primOf(q) >= 0 && tOf(q) < fd) {
+            fd = tOf(q)
+            front = q
+          }
+        }
+        if (fd === Infinity) continue
+      }
+      const fk = primOf(front)
+      if (!sharp[fk] || (focus > 0 && fd > focus)) continue
+      const fo = objOf(front)
+      const fg = grpOf(front)
+      const tol = 0.03 + cellK * fd
+      let mask = 0
+      for (let s = 0; s < WIN_N; s++) {
+        const q = WQ[s]
+        if (primOf(q) >= 0 && objOf(q) === fo && (grpOf(q) === fg || Math.abs(tOf(q) - fd) < tol)) mask |= 1 << s
+      }
+      if (mask === 0 || mask === EDGE_ALL) continue
+      const g = edgeChar(mask, edges)
+      if (!g) continue
+      glyph[idx] = g
+      mat[idx] = front >= 0 ? sm[front] : mat[-1 - front]
+      if (own) continue
+      // 這格自己的取樣點都沒打到它：亮度當成蓋住一半
+      const back = soft[idx] && !edge[idx] ? val[idx] * 0.42 : val[idx] // 景深外的背景（還沒變暗）
+      val[idx] = (back + (front >= 0 ? sv[front] : val[-1 - front])) / 2
+      pid[idx] = fk
+      edge[idx] = 1
     }
   }
 
