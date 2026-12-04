@@ -164,6 +164,8 @@ body {
   bottom: var(--gap);
   color: var(--dim);
   font-size: 0.85em;
+  text-align: right;
+  white-space: pre-line; /* 多執行緒的統計在第二行 */
 }
 
 /* ── 控制列 ───────────────────────────────────────────── */
@@ -258,6 +260,11 @@ body {
 .btn.pressed,
 .btn:active {
   background: #262626;
+}
+
+/* 現在用不到的設定（例如精緻模式自己挑輪廓的字，輪廓的按鈕沒作用） */
+.btn.off {
+  opacity: 0.4;
 }
 
 .chip.on {

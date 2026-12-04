@@ -319,13 +319,72 @@ const WQ = new Int32Array(WIN_N)
  * edges：輪廓的字怎麼挑（edge.ts；'old' 是舊的做法，只看蓋住的那一邊挑 ( ) / \ _ -、畫在格子正中間）
  */
 export function render(cam: Camera, world: World, tone = true, edges: EdgeStyle = DEFAULT_EDGE): Grid {
+  const out = new Grid(cam.W, cam.H, tone)
+  toChars(shade(cam, world, edges, out.mat), out)
+  return out
+}
+
+/** 描邊的格子細分成幾條視線（2 欄 × 4 列，第 sy * 2 + sx 個；字元是瘦長的，這樣每個取樣點剛好是正方形） */
+export const SUBS = NS
+
+/**
+ * 打完光的每一格（render() 的前半，還沒換成字）。精緻模式（core/hifi.ts）用同一份結果換另一種挑字的方法。
+ * 除了 mat，這些陣列都是共用的暫存：下一次 shade() 就會被蓋掉，要留著的話自己複製
+ */
+export interface Shaded {
+  W: number
+  H: number
+  /** 每一格的亮度（描邊的格子是細分取樣點的平均） */
+  val: Float32Array
+  /** 每一格是什麼東西（MAT；LITERAL 那一位還沒加） */
+  mat: Uint8Array
+  /** 指定的字（紋理的針腳、描邊、太細太小的東西）；0 = 照亮度挑 */
+  glyph: Uint16Array
+  /** 這格是實心的東西（亮度再低也要畫一個字） */
+  solid: Uint8Array
+  /** 每一格打到哪個東西（一個人、一顆球、背景）、哪個部位（手臂、腿、每根手指…）、多遠（沿著視線，公尺） */
+  oid: Int32Array
+  gid: Int32Array
+  depth: Float64Array
+  /** 細分過的格子：取樣點從第 slot * SUBS 個開始；-1 = 沒細分（整格都一樣） */
+  slot: Int32Array
+  /** 細分取樣點的亮度、材質、哪個東西、哪個部位、多遠 */
+  sv: Float32Array
+  sm: Uint8Array
+  so: Int32Array
+  sg: Int32Array
+  sd: Float64Array
+  /** 1 公尺遠的地方一格多寬（公尺） */
+  cellK: number
+}
+
+/**
+ * 打光（render() 的前半）：背景 → 形狀 → 平滑的身體 → 打光 → 輪廓細分 → 景深 → 細線、小點。
+ * edges = 'none'：輪廓的格子照樣細分（亮度取平均），但不挑輪廓的字（精緻模式自己挑）。
+ * rows = [j0, j1)：只算這幾列（多執行緒分段打光，platform/shade-pool.ts），其他列的內容不能用。
+ * 輪廓要看上下一格，挑輪廓的字還要看隔壁格子的細分取樣點，所以前後會多算一兩列，結果跟整張一起算的一模一樣
+ */
+export function shade(
+  cam: Camera,
+  world: World,
+  edges: EdgeStyle | 'none' = DEFAULT_EDGE,
+  mat: Uint8Array = new Uint8Array(cam.W * cam.H),
+  rows: readonly [number, number] = [0, cam.H],
+): Shaded {
   const { W, H, rays } = cam
   const n = W * H
   const prims = world.prims
   S.ensure(n, prims.length)
   const { depth, val, gid, oid, pid, nrm, bl, glyph, solid, soft, edge, boxes, sharp } = S
-  const out = new Grid(W, H, tone)
-  const mat = out.mat
+  const pick = edges !== 'old' && edges !== 'none' // 用 edge.ts 挑輪廓的字
+  // 要的列 [r0, r1)；細分的列 [e0, e1)（挑輪廓的字要用到上下那一列的細分取樣點）；打光的列 [c0, c1)（細分要看上下一格）
+  const [r0, r1] = rows
+  const e0 = Math.max(0, pick ? r0 - 1 : r0)
+  const e1 = Math.min(H, pick ? r1 + 1 : r1)
+  const c0 = Math.max(0, e0 - 1)
+  const c1 = Math.min(H, e1 + 1)
+  const a0 = c0 * W
+  const a1 = c1 * W
   const { ox, oy, oz } = cam
   const cellK = 1 / (cam.focal * ASPECT) // 1 公尺遠的地方一格多寬
   const time = world.time
@@ -335,7 +394,7 @@ export function render(cam: Camera, world: World, tone = true, edges: EdgeStyle 
   for (let k = 0; k < prims.length; k++) prims[k].index = k
 
   // 1. 背景
-  for (let idx = 0; idx < n; idx++) {
+  for (let idx = a0; idx < a1; idx++) {
     const dx = rays[3 * idx]
     const dy = rays[3 * idx + 1]
     const dz = rays[3 * idx + 2]
@@ -364,7 +423,7 @@ export function render(cam: Camera, world: World, tone = true, edges: EdgeStyle 
     boxes[4 * k + 1] = i1
     boxes[4 * k + 2] = j0
     boxes[4 * k + 3] = j1
-    for (let j = j0; j < j1; j++) {
+    for (let j = Math.max(j0, c0), je = Math.min(j1, c1); j < je; j++) {
       for (let idx = j * W + i0, end = j * W + i1; idx < end; idx++) {
         const t = p.hit(ox, oy, oz, rays[3 * idx], rays[3 * idx + 1], rays[3 * idx + 2])
         if (t > 0 && t < depth[idx]) {
@@ -383,7 +442,7 @@ export function render(cam: Camera, world: World, tone = true, edges: EdgeStyle 
   for (const b of live) {
     const i0 = b.bb[0]
     const i1 = b.bb[1]
-    for (let j = b.bb[2], j1 = b.bb[3]; j < j1; j++) {
+    for (let j = Math.max(b.bb[2], c0), j1 = Math.min(b.bb[3], c1); j < j1; j++) {
       for (let i = i0; i < i1; i++) {
         const idx = j * W + i
         const dx = rays[3 * idx]
@@ -408,7 +467,7 @@ export function render(cam: Camera, world: World, tone = true, edges: EdgeStyle 
 
   // 3. 打光
   const focus = world.focus
-  for (let idx = 0; idx < n; idx++) {
+  for (let idx = a0; idx < a1; idx++) {
     glyph[idx] = 0
     edge[idx] = 0
     const k = pid[idx]
@@ -448,7 +507,8 @@ export function render(cam: Camera, world: World, tone = true, edges: EdgeStyle 
   const { slot, todo } = S
   let nSlot = 0
   let nTodo = 0
-  for (let j = 0; j < H; j++) {
+  for (let j = e0; j < e1; j++) {
+    const want = j >= r0 && j < r1 // 要的列才挑輪廓的字（上下多細分的那一列只是給隔壁看的）
     for (let i = 0; i < W; i++) {
       const idx = j * W + i
       slot[idx] = -1
@@ -456,7 +516,7 @@ export function render(cam: Camera, world: World, tone = true, edges: EdgeStyle 
         || (j > 0 && differs(idx, idx - W, false)) || (j < H - 1 && differs(idx, idx + W, false)))) continue
       if (soft[idx] && pid[idx] < 0) {
         // 景深外的背景不用細分（但隔壁清楚的東西，輪廓可能剛好在這格的邊上，字還是要挑）
-        if (edges !== 'old') todo[nTodo++] = idx
+        if (pick && want) todo[nTodo++] = idx
         continue
       }
       edge[idx] = 1
@@ -551,7 +611,7 @@ export function render(cam: Camera, world: World, tone = true, edges: EdgeStyle 
           front = q
         }
       }
-      if (edges !== 'old') todo[nTodo++] = idx
+      if (pick && want) todo[nTodo++] = idx
       if (front < 0) {
         solid[idx] = 0
         pid[idx] = -1
@@ -586,7 +646,8 @@ export function render(cam: Camera, world: World, tone = true, edges: EdgeStyle 
 
   // 4b. 輪廓的字（edge.ts）：這格的 2 × 4 個取樣點，加上隔壁格子靠過來的一圈，排成 4 × 6 的窗格。
   //     窗格裡第 s 個點在 WQ[s]：細分過的格子是取樣點的編號（≥ 0），沒細分過的（整格都一樣）是 -1 - 那一格
-  if (edges !== 'old') {
+  if (pick) {
+    const style = edges as Exclude<EdgeStyle, 'old'>
     const { sv, sg, so, sp, sd, sm } = S
     const primOf = (q: number): number => (q >= 0 ? sp[q] : pid[-1 - q])
     const objOf = (q: number): number => (q >= 0 ? so[q] : oid[-1 - q])
@@ -647,7 +708,7 @@ export function render(cam: Camera, world: World, tone = true, edges: EdgeStyle 
         if (primOf(q) >= 0 && objOf(q) === fo && (grpOf(q) === fg || Math.abs(tOf(q) - fd) < tol)) mask |= 1 << s
       }
       if (mask === 0 || mask === EDGE_ALL) continue
-      const g = edgeChar(mask, edges)
+      const g = edgeChar(mask, style)
       if (!g) continue
       glyph[idx] = g
       mat[idx] = front >= 0 ? sm[front] : mat[-1 - front]
@@ -662,14 +723,29 @@ export function render(cam: Camera, world: World, tone = true, edges: EdgeStyle 
 
   // 景深外的東西變暗（特寫時背景不搶戲）
   if (focus > 0) {
-    for (let idx = 0; idx < n; idx++) if (soft[idx] && !edge[idx]) val[idx] *= 0.42
+    for (let idx = a0; idx < a1; idx++) if (soft[idx] && !edge[idx]) val[idx] *= 0.42
   }
 
   // 5. 太細的東西畫成線、太小的東西至少畫一個字
   for (const ln of world.lines) drawLine(cam, ln, depth, val, mat, glyph, solid)
   for (const d of world.dots) drawDot(cam, d, depth, val, mat, glyph, solid)
 
-  // 6. 亮度 → 字元
+  return { W, H, val, mat, glyph, solid, oid, gid, depth, slot: S.slot, sv: S.sv, sm: S.sm, so: S.so, sg: S.sg, sd: S.sd, cellK }
+}
+
+/** 打光的結果換成字（render() 的後半；打光是另外算的，例如多執行緒分段算完再合起來） */
+export function toGrid(s: Shaded, tone: boolean): Grid {
+  const out = new Grid(s.W, s.H, tone)
+  out.mat.set(s.mat)
+  toChars(s, out)
+  return out
+}
+
+/** 6. 亮度 → 字元（render() 的後半）：寫到 out 的 chars、tone，mat 加上 LITERAL */
+function toChars(s: Shaded, out: Grid): void {
+  const { val, glyph, solid } = s
+  const mat = out.mat
+  const n = s.W * s.H
   const top = CHARS.length - 1
   const chars = out.chars
   if (out.tone) {
@@ -712,7 +788,6 @@ export function render(cam: Camera, world: World, tone = true, edges: EdgeStyle 
       chars[idx] = CHAR_CODES[k < top ? k : top]
     }
   }
-  return out
 }
 
 /**

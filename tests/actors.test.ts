@@ -81,15 +81,20 @@ describe('投手的動作', () => {
       for (let w = 0; w <= P_DELIVERY + 2.6; w += 0.04) {
         const prims: Prim[] = []
         buildFigure(pitcherPose(w, view), PITCHER_LOOK, { group: 16 }, prims)
-        const gl = prims.find((q) => q.group === 22)!
-        const near = prims.filter((q) => PART[q.group] !== undefined && dist([q.bcx, q.bcy, q.bcz], [gl.bcx, gl.bcy, gl.bcz]) < q.br + gl.br)
+        // 手套是好幾個形狀（手掌、四根手指、大拇指、網子），每一個都要看
+        const gloves = prims.filter((q) => q.group === 22)
+        expect(gloves.length).toBeGreaterThan(1)
         let d = 0
-        const S = 0.012
-        for (let x = gl.bcx - gl.br; x <= gl.bcx + gl.br; x += S) {
-          for (let y = gl.bcy - gl.br; y <= gl.bcy + gl.br; y += S) {
-            for (let z = gl.bcz - gl.br; z <= gl.bcz + gl.br; z += S) {
-              if (gl.sdf(x, y, z) > 0) continue
-              for (const q of near) d = Math.max(d, -q.sdf(x, y, z))
+        const S = 0.01
+        for (const gl of gloves) {
+          const near = prims.filter((q) => PART[q.group] !== undefined && dist([q.bcx, q.bcy, q.bcz], [gl.bcx, gl.bcy, gl.bcz]) < q.br + gl.br)
+          if (near.length === 0) continue
+          for (let x = gl.bcx - gl.br; x <= gl.bcx + gl.br; x += S) {
+            for (let y = gl.bcy - gl.br; y <= gl.bcy + gl.br; y += S) {
+              for (let z = gl.bcz - gl.br; z <= gl.bcz + gl.br; z += S) {
+                if (gl.sdf(x, y, z) > 0) continue
+                for (const q of near) d = Math.max(d, -q.sdf(x, y, z))
+              }
             }
           }
         }

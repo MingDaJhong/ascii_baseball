@@ -23,6 +23,8 @@
  *   context 掉了也是。系統設定「減少動態效果」時 CRT 不閃爍
  */
 import type { Grid } from '../core/grid'
+import type { HiFrame } from '../core/hifi'
+import { ATLAS_COLS, type HiAtlas } from './hifi-atlas'
 import { FrameWatch } from './calibrate'
 import type { AsciiScreen, Look } from './screen'
 
@@ -61,6 +63,39 @@ void main() {
     int row = int(c.g * 255.0 + 0.5);
     rgb = texelFetch(u_atlas, ivec2(col, row) * u_cell + (p - cell * u_cell), 0).rgb;
     if (u_color) rgb *= u_pal[int(c.b * 255.0 + 0.5)];
+  }
+  if (u_glowOn) rgb += texture(u_glow, (vec2(p) + 0.5) / vec2(u_size)).rgb;
+  o = vec4(rgb, 1.0);
+}`
+
+/**
+ * 第 1 步（精緻模式，core/hifi.ts）：每格畫哪個字（字的編號 16 位元，圖集一列 u_acols 個）、什麼顏色（已經乘上亮度）。
+ * 圖集是白色的字，只用墨水量（alpha）
+ */
+const HIFI = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D u_atlas; // 白色的字（alpha = 墨水量）
+uniform sampler2D u_cells; // 每格一個像素：r、g = 字的編號（低、高 8 位元）
+uniform sampler2D u_rgb;   // 每格一個像素：顏色
+uniform sampler2D u_glow;
+uniform ivec2 u_cell;
+uniform ivec2 u_size;
+uniform int u_acols;
+uniform bool u_flip;
+uniform bool u_glowOn;
+out vec4 o;
+
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  if (u_flip) p.y = u_size.y - 1 - p.y;
+  ivec2 cell = p / u_cell;
+  vec4 c = texelFetch(u_cells, cell, 0);
+  int g = int(c.r * 255.0 + 0.5) + 256 * int(c.g * 255.0 + 0.5);
+  vec3 rgb = vec3(0.0);
+  if (g > 0) {
+    ivec2 at = ivec2(g % u_acols, g / u_acols) * u_cell + (p - cell * u_cell);
+    rgb = texelFetch(u_atlas, at, 0).a * texelFetch(u_rgb, cell, 0).rgb;
   }
   if (u_glowOn) rgb += texture(u_glow, (vec2(p) + 0.5) / vec2(u_size)).rgb;
   o = vec4(rgb, 1.0);
@@ -136,7 +171,21 @@ export class WebGLScreen {
   readonly canvas: HTMLCanvasElement
   private gl: WebGL2RenderingContext
   private ascii: Program | null = null
+  private hifi: Program | null = null
   private crt: Program | null = null
+  // 精緻模式（drawHi()）的圖集、每格的字、顏色、光暈
+  private hiAtlasTex: WebGLTexture | null = null
+  private hiCellTex: WebGLTexture | null = null
+  private hiRgbTex: WebGLTexture | null = null
+  private hiGlowTex: WebGLTexture | null = null
+  private hiAtlasOf: HiAtlas | null = null
+  private hiAtlasVer = -1
+  private hiCells = new Uint8Array(0)
+  private hiW = 0
+  private hiH = 0
+  private hiPacked: { frame: HiFrame; glow: Uint8ClampedArray | null } | null = null
+  /** 畫面上現在是哪一種畫的（換了就一定要重畫） */
+  private shownMode: 'ascii' | 'hi' | null = null
   private atlasTex: WebGLTexture | null = null
   private cellTex: WebGLTexture | null = null
   private glowTex: WebGLTexture | null = null
@@ -231,15 +280,25 @@ export class WebGLScreen {
     this.ascii = this.program(ASCII, ['u_atlas', 'u_cells', 'u_glow', 'u_cell', 'u_size', 'u_flip', 'u_color', 'u_glowOn', 'u_pal'])
     this.crt = this.program(CRT, ['u_tex', 'u_texel', 'u_out', 'u_lines', 'u_time', 'u_motion', 'u_curve'])
     if (!this.ascii || !this.crt) return false
+    // 精緻模式編不過也沒關係（只是不能用精緻模式）
+    this.hifi = this.program(HIFI, ['u_atlas', 'u_cells', 'u_rgb', 'u_glow', 'u_cell', 'u_size', 'u_acols', 'u_flip', 'u_glowOn'])
     gl.bindVertexArray(gl.createVertexArray()) // 沒有頂點資料，但有些瀏覽器要綁一個 VAO 才肯畫
     this.atlasTex = this.texture(gl.NEAREST)
     this.cellTex = this.texture(gl.NEAREST)
     this.glowTex = this.texture(gl.LINEAR)
     this.fboTex = this.texture(gl.LINEAR)
+    this.hiAtlasTex = this.texture(gl.NEAREST)
+    this.hiCellTex = this.texture(gl.NEAREST)
+    this.hiRgbTex = this.texture(gl.NEAREST)
+    this.hiGlowTex = this.texture(gl.LINEAR)
     this.fbo = gl.createFramebuffer()
     this.atlasOf = null
     this.packed = null
+    this.hiAtlasOf = null
+    this.hiPacked = null
+    this.hiW = this.hiH = 0
     this.shownCrt = null
+    this.shownMode = null
     this.gridW = this.gridH = this.fboW = this.fboH = 0
     this.maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
@@ -254,7 +313,7 @@ export class WebGLScreen {
   draw(screen: AsciiScreen, grid: Grid, look: Look, crt: boolean): boolean {
     if (this.lost || !this.ascii || !this.crt) return false
     const gl = this.gl
-    const { cw, ch, dpr } = screen
+    const { cw, ch } = screen
     const { W, H } = grid
     const sw = W * cw // 第 1 步的大小：一個像素對一個像素
     const sh = H * ch
@@ -301,6 +360,109 @@ export class WebGLScreen {
       this.packed = { grid, color: look.color, glow: look.glow, atlas: screen.atlasVersion, pal: screen.paletteVersion }
     }
 
+    return this.present(screen, W, H, crt, same, 'ascii', () => {
+      const a = this.ascii!
+      gl.useProgram(a.prog)
+      gl.uniform1i(a.u.u_atlas, 0)
+      gl.uniform1i(a.u.u_cells, 1)
+      gl.uniform1i(a.u.u_glow, 2)
+      gl.uniform2i(a.u.u_cell, cw, ch)
+      gl.uniform2i(a.u.u_size, sw, sh)
+      gl.uniform1i(a.u.u_flip, crt ? 0 : 1)
+      gl.uniform1i(a.u.u_color, look.color ? 1 : 0)
+      gl.uniform1i(a.u.u_glowOn, look.glow ? 1 : 0)
+      if (look.color) {
+        const p = screen.palette
+        for (let k = 0; k < p.length; k++) this.pal[k] = p[k] / 255
+        gl.uniform3fv(a.u.u_pal, this.pal)
+      }
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+    })
+  }
+
+  /**
+   * 精緻模式（core/hifi.ts）：每格畫哪個字、什麼顏色已經算好了（HiFrame），glow 是模糊好的光暈（null = 不要光暈）。
+   * 格子大小、畫面位置跟 screen 一樣（同一個畫面區）。同一個 HiFrame、同一個光暈陣列再傳進來就不重傳
+   */
+  drawHi(screen: AsciiScreen, atlas: HiAtlas, frame: HiFrame, glow: Uint8ClampedArray | null, crt: boolean): boolean {
+    if (this.lost || !this.hifi || !this.crt) return false
+    const gl = this.gl
+    const { cw, ch } = screen
+    const { W, H } = frame
+    const sw = W * cw
+    const sh = H * ch
+    if (W === 0 || H === 0 || sw > this.maxTex || sh > this.maxTex) return false
+    atlas.ensure(cw, ch)
+    if (atlas.canvas.width > this.maxTex || atlas.canvas.height > this.maxTex) return false
+
+    gl.activeTexture(gl.TEXTURE4)
+    gl.bindTexture(gl.TEXTURE_2D, this.hiAtlasTex)
+    if (this.hiAtlasOf !== atlas || this.hiAtlasVer !== atlas.version) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas.canvas)
+      this.hiAtlasOf = atlas
+      this.hiAtlasVer = atlas.version
+      this.hiPacked = null
+    }
+    if (W !== this.hiW || H !== this.hiH) {
+      this.hiCells = new Uint8Array(W * H * 4)
+      for (const [unit, t] of [[gl.TEXTURE5, this.hiCellTex], [gl.TEXTURE6, this.hiRgbTex], [gl.TEXTURE7, this.hiGlowTex]] as const) {
+        gl.activeTexture(unit)
+        gl.bindTexture(gl.TEXTURE_2D, t)
+        gl.texImage2D(gl.TEXTURE_2D, 0, unit === gl.TEXTURE6 ? gl.RGB8 : gl.RGBA8, W, H, 0, unit === gl.TEXTURE6 ? gl.RGB : gl.RGBA, gl.UNSIGNED_BYTE, null)
+      }
+      this.hiW = W
+      this.hiH = H
+      this.hiPacked = null
+    }
+    const p = this.hiPacked
+    const same = p !== null && p.frame === frame && p.glow === glow
+    if (!same) {
+      const cells = this.hiCells
+      const g = frame.glyph
+      for (let q = 0, n = W * H; q < n; q++) {
+        cells[4 * q] = g[q] & 255
+        cells[4 * q + 1] = g[q] >> 8
+      }
+      gl.activeTexture(gl.TEXTURE5)
+      gl.bindTexture(gl.TEXTURE_2D, this.hiCellTex)
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, cells)
+      gl.activeTexture(gl.TEXTURE6)
+      gl.bindTexture(gl.TEXTURE_2D, this.hiRgbTex)
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGB, gl.UNSIGNED_BYTE, frame.rgb)
+      if (glow) {
+        gl.activeTexture(gl.TEXTURE7)
+        gl.bindTexture(gl.TEXTURE_2D, this.hiGlowTex)
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, glow)
+      }
+      this.hiPacked = { frame, glow }
+    }
+    return this.present(screen, W, H, crt, same, 'hi', () => {
+      const a = this.hifi!
+      gl.useProgram(a.prog)
+      gl.uniform1i(a.u.u_atlas, 4)
+      gl.uniform1i(a.u.u_cells, 5)
+      gl.uniform1i(a.u.u_rgb, 6)
+      gl.uniform1i(a.u.u_glow, 7)
+      gl.uniform2i(a.u.u_cell, cw, ch)
+      gl.uniform2i(a.u.u_size, sw, sh)
+      gl.uniform1i(a.u.u_acols, ATLAS_COLS)
+      gl.uniform1i(a.u.u_flip, crt ? 0 : 1)
+      gl.uniform1i(a.u.u_glowOn, glow ? 1 : 0)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+    })
+  }
+
+  /**
+   * 第 1 步（step1：設好 program、uniform 再畫）畫到畫面、或開了 CRT 的話先畫到貼圖上，再做第 2 步 CRT。
+   * same = 每格的資料跟上一次一樣（畫面靜止）
+   */
+  private present(screen: AsciiScreen, W: number, H: number, crt: boolean, same: boolean, mode: 'ascii' | 'hi', step1: () => void): boolean {
+    const gl = this.gl
+    const { cw, ch, dpr } = screen
+    const sw = W * cw
+    const sh = H * ch
+    if (this.shownMode !== mode) same = false // 剛換了畫法：畫面上是另一種畫的
+    this.shownMode = mode
     // 輸出的大小、位置跟字元 canvas 一樣（CSS）；開了 CRT 的話解析度最多 2 倍
     const scale = crt ? Math.min(dpr, OUT_DPR) / dpr : 1
     const ow = Math.max(1, Math.round(sw * scale))
@@ -348,22 +510,7 @@ export class WebGLScreen {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null)
       }
       gl.viewport(0, 0, sw, sh)
-      const a = this.ascii
-      gl.useProgram(a.prog)
-      gl.uniform1i(a.u.u_atlas, 0)
-      gl.uniform1i(a.u.u_cells, 1)
-      gl.uniform1i(a.u.u_glow, 2)
-      gl.uniform2i(a.u.u_cell, cw, ch)
-      gl.uniform2i(a.u.u_size, sw, sh)
-      gl.uniform1i(a.u.u_flip, crt ? 0 : 1)
-      gl.uniform1i(a.u.u_color, look.color ? 1 : 0)
-      gl.uniform1i(a.u.u_glowOn, look.glow ? 1 : 0)
-      if (look.color) {
-        const p = screen.palette
-        for (let k = 0; k < p.length; k++) this.pal[k] = p[k] / 255
-        gl.uniform3fv(a.u.u_pal, this.pal)
-      }
-      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      step1()
     }
 
     // 第 2 步：CRT 濾鏡
@@ -373,7 +520,7 @@ export class WebGLScreen {
       gl.viewport(0, 0, ow, oh)
       gl.activeTexture(gl.TEXTURE3)
       gl.bindTexture(gl.TEXTURE_2D, this.fboTex)
-      const c = this.crt
+      const c = this.crt!
       gl.useProgram(c.prog)
       gl.uniform1i(c.u.u_tex, 3)
       gl.uniform2f(c.u.u_texel, 1 / sw, 1 / sh)

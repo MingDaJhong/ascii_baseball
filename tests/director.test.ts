@@ -112,18 +112,24 @@ describe('握球特寫：投手視角（投手低頭看胸前的球，看到的�
       for (const w of S2_TIMES) {
         const { cut } = grip(gripByKey(a), gripByKey(b), w, 40, 20)
         const prims = cut.world.prims
-        const glove = prims.find((p) => p.mat === MAT.GLOVE)!
+        // 手套是好幾個形狀（手掌、四根手指、大拇指、網子），每一個都要看
+        const gloves = prims.filter((p) => p.mat === MAT.GLOVE)
+        expect(gloves.length).toBeGreaterThan(1)
         // 投手的右手臂（群組 16 + 2）、特寫的手和球（16 + 7 起，球是 16 + 8）
         const hand = prims.filter((p) => p.group === 18 || (p.group >= 23 && p.group < 31))
         let worst = 0
-        for (let x = glove.bcx - glove.br; x <= glove.bcx + glove.br; x += S) {
-          for (let y = glove.bcy - glove.br; y <= glove.bcy + glove.br; y += S) {
-            for (let z = glove.bcz - glove.br; z <= glove.bcz + glove.br; z += S) {
-              const dg = glove.sdf(x, y, z)
-              if (dg > M) continue
-              for (const p of hand) {
-                const dh = p.sdf(x, y, z)
-                if (dh < M) worst = Math.max(worst, Math.min(M - dg, M - dh))
+        for (const glove of gloves) {
+          const near = hand.filter((p) => dist([p.bcx, p.bcy, p.bcz], [glove.bcx, glove.bcy, glove.bcz]) < p.br + glove.br + 2 * M)
+          if (near.length === 0) continue
+          for (let x = glove.bcx - glove.br; x <= glove.bcx + glove.br; x += S) {
+            for (let y = glove.bcy - glove.br; y <= glove.bcy + glove.br; y += S) {
+              for (let z = glove.bcz - glove.br; z <= glove.bcz + glove.br; z += S) {
+                const dg = glove.sdf(x, y, z)
+                if (dg > M) continue
+                for (const p of near) {
+                  const dh = p.sdf(x, y, z)
+                  if (dh < M) worst = Math.max(worst, Math.min(M - dg, M - dh))
+                }
               }
             }
           }

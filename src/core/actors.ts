@@ -6,7 +6,7 @@
  */
 import { keys, sample, type Key } from './anim'
 import { groundY, Z_PLATE_FRONT } from './field'
-import { PALM_TO_WRIST, skeleton, type Build, type Outfit, type Pose } from './figure'
+import { CUT_LOOSE, PALM_TO_WRIST, skeleton, type Build, type Outfit, type Pose } from './figure'
 import { MAT } from './grid'
 import { Prim } from './prims'
 import { alive } from './idle'
@@ -45,7 +45,7 @@ const UMP_BUILD = sized(1.85, { hipW: 0.1, shoulderW: 0.205, girth: 1.06, torso:
 
 export const PITCHER_LOOK: Outfit = {
   jersey: MAT.JERSEY, pants: MAT.JERSEY, sleeve: MAT.NAVY, socks: MAT.NAVY,
-  hat: 'cap', hatMat: MAT.NAVY, number: '18', gloveL: 'glove', build: PITCHER_BUILD,
+  hat: 'cap', hatMat: MAT.NAVY, number: '18', gloveL: 'glove', build: PITCHER_BUILD, cut: CUT_LOOSE,
 }
 export const BATTER_LOOK: Outfit = {
   jersey: MAT.AWAY, pants: MAT.AWAY, sleeve: MAT.NAVY, socks: MAT.NAVY,
@@ -342,15 +342,16 @@ function pitcherKeys(view: GripView): Key<Pose>[] {
       root: [0.18, 1.04, 1.18], yaw: -0.1, lean: 0.85, side: -0.25, headPitch: -0.55,
       footR: [0.34, 0.55, 0.48], footYawR: 0.8, kneeR: [0.44, 0.2, 1.1],
       handR: [0.29, 1.12, 2.12], handUpR: norm([0, -0.6, 1]), handFwdR: norm([-0.6, -0.3, -0.4]), elbowR: [0.64, 1.3, 2.0],
-      handL: [-0.14, 1.04, 1.46], elbowL: [-0.45, 0.95, 1.3],
+      handL: [-0.14, 1.03, 1.46], elbowL: [-0.45, 0.95, 1.3],
     }],
     // 跟進：手臂甩過身體到左膝外側，上身往前壓到快要水平（眼睛還是看著本壘），前腳撐住；
-    // 後腳順勢往後上方彈起來（腳比膝蓋高）
+    // 後腳順勢往後上方彈起來（腳比膝蓋高）。手套收在胸口下面、前腳大腿的外側：上身壓下來的時候夾在兩個中間，
+    // 往大腿那邊或往上一點就會插進去（手套 28 公分長，見 figure.ts 的 fieldGlove）
     [D + 2.1, {
       root: [0.18, 1.13, 1.32], yaw: -0.25, twist: -0.1, lean: 1.05, side: -0.1, headYaw: 0.1, headPitch: -0.75,
       footR: [0.39, 0.85, 0.72], footYawR: 0.6, kneeR: [0.44, 0.2, 1.1],
       handR: [-0.21, 0.78, 1.85], handUpR: norm([-0.5, -0.7, 0.4]), handFwdR: norm([0.4, -0.2, -1]), elbowR: [0.44, 1.0, 2.2],
-      handL: [-0.18, 1.1, 1.2], elbowL: [-0.41, 1.0, 1.0],
+      handL: [-0.2, 1.085, 1.2], elbowL: [-0.41, 1.0, 1.0],
     }],
     // 後腳往前擺、準備落地，上身抬起來
     [D + 2.35, {

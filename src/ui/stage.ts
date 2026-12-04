@@ -4,6 +4,8 @@
  * 不能用才用 Canvas 2D 畫在原本的 canvas 上。
  */
 import type { Grid } from '../core/grid'
+import type { HiFrame } from '../core/hifi'
+import { HiAtlas, HiGlow } from '../platform/hifi-atlas'
 import { AsciiScreen, type FitOptions, type Look, type ScreenOptions } from '../platform/screen'
 import { crtTooSlow, display } from '../platform/settings'
 import { getWebGL } from '../platform/webgl'
@@ -37,6 +39,12 @@ export class Stage {
   private glOn = false
   private look: Look = { color: true, glow: true }
   private drawn2d: { grid: Grid; color: boolean; glow: boolean; atlas: number; pal: number } | null = null
+  // 精緻模式（drawHi()）
+  private hiAtlas: HiAtlas | null = null
+  private hiGlow = new HiGlow()
+  private hiGlowBufs = [new Uint8ClampedArray(0), new Uint8ClampedArray(0)] // 兩個輪流用（WebGL 看「是不是同一個陣列」決定要不要重傳）
+  private hiGlowTurn = 0
+  private hiLast: { frame: HiFrame; glow: Uint8ClampedArray | null } | null = null
 
   constructor(glyphs: string, private fitOptions: () => FitOptions, opt: ScreenOptions = {}) {
     const canvas = h('canvas', { class: 'screen', 'aria-hidden': 'true' })
@@ -101,6 +109,41 @@ export class Stage {
       this.glOn = on
       this.el.classList.toggle('gl-on', on)
     }
+  }
+
+  /**
+   * 精緻模式（core/hifi.ts）的一格：只能用 WebGL 畫（不能用的話回傳 false，畫面上還是上一格）。
+   * 光暈照設定，CRT 也照設定；畫面靜止時傳同一個 HiFrame 進來就不重算、不重傳
+   */
+  drawHi(frame: HiFrame): boolean {
+    const gl = getWebGL()
+    if (!gl) return false
+    if (gl.canvas.parentElement !== this.el) {
+      this.el.append(gl.canvas)
+      gl.resetWatch()
+    }
+    this.hiAtlas ??= new HiAtlas()
+    let glow: Uint8ClampedArray | null = null
+    if (display.glow) {
+      const last = this.hiLast
+      if (last && last.frame === frame && last.glow) glow = last.glow
+      else {
+        const n = frame.W * frame.H * 4
+        this.hiGlowTurn ^= 1
+        if (this.hiGlowBufs[this.hiGlowTurn].length !== n) this.hiGlowBufs[this.hiGlowTurn] = new Uint8ClampedArray(n)
+        glow = this.hiGlowBufs[this.hiGlowTurn]
+        this.hiGlow.compute(frame, this.screen.palette, display.look === 'color', glow)
+      }
+    }
+    this.hiLast = { frame, glow }
+    const on = gl.drawHi(this.screen, this.hiAtlas, frame, glow, display.crt)
+    if (on && display.crt && gl.slow) crtTooSlow()
+    this.drawn2d = null
+    if (on !== this.glOn) {
+      this.glOn = on
+      this.el.classList.toggle('gl-on', on)
+    }
+    return on
   }
 
   /** 畫面（canvas）在畫面區裡的上緣，CSS 像素 */

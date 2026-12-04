@@ -70,6 +70,79 @@ export interface Outfit {
   belt?: number // 皮帶（不給就是深藍）
   /** 身材（不給就是 BODY） */
   build?: Build
+  /** 球衣、球褲的版型（不給就是 CUT_FITTED） */
+  cut?: Cut
+}
+
+/**
+ * 球衣、球褲的版型（形狀的數字；半徑都是公尺，再乘 Build.girth）。
+ *
+ * CUT_FITTED（原本的，投手以外的人還在用）：肩頭一顆球加一截短袖，深藍的上臂（內衣的長袖）從肩關節開始；
+ * 褲子貼著屁股和大腿往下收。密度調高以後看得出問題：
+ * - 上臂從肩關節開始，圓頭比肩頭的球還高 8 公釐，肩膀上冒出一塊藍色
+ * - 短袖是圓錐膠囊，兩頭是半球，袖子像一顆蛋（袖口是圓頂，不是平的）
+ * - 屁股兩顆球中間的縫、下面的摺很深；大腿往膝蓋收得快，屁股下面就開出一個倒 V 的缺口，褲襠看起來很高
+ *
+ * CUT_LOOSE（投手）：照山本由伸的照片（道奇主場白球衣、皇家藍的長袖內衣）——
+ * - 球衣從背後順著肩膀接到袖子；短袖是一條寬寬的管子垂到上臂一半，袖口是平的，藍色的內衣袖子從袖口出來
+ * - 球褲寬鬆：屁股那塊布平順，只看得到一點中間的縫（legsFromSeat）；褲管從大腿到膝蓋差不多一樣寬
+ *   （照片換算成 191 公分：大腿上段半徑約 10.5、膝蓋約 8.4 公分），兩條褲管在大腿上段幾乎貼在一起。
+ *   從腰帶到褲襠約是腰帶到地面的 24.5%；這裡是 25.3%（原本 23.7%，褲襠低了 1.8 公分）。
+ *   大腿根不能再寬：投手站著時右手垂在身側、前臂靠著大腿外側，10.5 公分以上就插進褲管（tests/actors.test.ts）
+ */
+export interface Cut {
+  /** 深藍的上臂從哪裡開始（0 = 肩關節、1 = 手肘）；在短袖裡面開始的話，圓頭不會冒出來 */
+  armFrom: number
+  /** 短袖（圓錐膠囊）從上臂的哪裡開始、到哪裡（有平的袖口 hem 的話不用：到袖口往上 hem.up 公尺）、兩頭的半徑 */
+  sleeveFrom: number
+  sleeveTo: number
+  sleeveR: [number, number]
+  /**
+   * 平的袖口：在上臂 at 的地方放一個扁的橢球（半徑 r、厚 thick 的一半），短袖的圓錐在袖口往上 up 公尺就結束，
+   * 圓頭藏在橢球後面，袖口就是平的（只剩一圈很窄的圓角）。不給就沒有（原本的）
+   */
+  hem?: { at: number; r: number; thick: number; up: number }
+  /** 肩頭的球（三角肌加上袖子的肩膀）：半徑、從肩關節往下、往外移多少 */
+  delt: { r: number; down: number; out: number }
+  /** 屁股：中心離中線多遠、往後、往下多少，半徑（左右、上下、前後，軀幹變厚的話前後跟著變厚） */
+  glute: { x: number; back: number; down: number; r: V3 }
+  /** 屁股接骨盆、大腿的融合半徑是 K.glute 的幾倍（越大，中間的縫、下面的摺越淺） */
+  gluteK: number
+  /**
+   * 腿的鏈從整個臀部開始：骨盆、左右兩邊的屁股、腰、腰帶，跟軀幹鏈的開頭一樣（false 是原本的：只有骨盆和同一邊的屁股）。
+   * 鏈和鏈之間只取最小值、法向量用贏的那條的。兩條鏈在同一個地方各自多補了不一樣的東西
+   * （軀幹鏈補了腰、腰帶、另一邊的屁股，腿鏈補了大腿根），表面就會在兩邊一樣近的地方換一條鏈、亮暗突然跳一下，
+   * 從投手背面的鏡頭看是從腰帶兩端斜到屁股中間的 V 形摺線。開頭一樣的話，只有大腿補出來的地方是腿鏈比較近，
+   * 換鏈的地方兩邊一樣、接得平順；左右兩條腿鏈在正中間交會，只留一條淺淺的縫（就像褲子後面的中縫）
+   */
+  legsFromSeat: boolean
+  /** 褲管的半徑：大腿根、膝蓋上面、膝蓋下面、褲腳上面（小腿下段）、褲腳（堆在鞋子上） */
+  leg: [number, number, number, number, number]
+}
+
+export const CUT_FITTED: Cut = {
+  armFrom: 0,
+  sleeveFrom: 0.12,
+  sleeveTo: 0.55,
+  sleeveR: [0.079, 0.073],
+  delt: { r: 0.077, down: 0.02, out: 0.012 },
+  glute: { x: 0.074, back: 0.04, down: 0.065, r: [0.094, 0.1, 0.09] },
+  gluteK: 1,
+  legsFromSeat: false,
+  leg: [0.108, 0.07, 0.074, 0.06, 0.066],
+}
+
+export const CUT_LOOSE: Cut = {
+  armFrom: 0.3,
+  sleeveFrom: 0.12,
+  sleeveTo: 0.5,
+  sleeveR: [0.074, 0.072],
+  hem: { at: 0.5, r: 0.072, thick: 0.025, up: 0.045 },
+  delt: { r: 0.072, down: 0.02, out: 0.008 },
+  glute: { x: 0.06, back: 0.028, down: 0.075, r: [0.1, 0.105, 0.085] },
+  gluteK: 1.8,
+  legsFromSeat: true,
+  leg: [0.102, 0.084, 0.082, 0.072, 0.074],
 }
 
 /** 身材：各段的長度（公尺） */
@@ -265,8 +338,10 @@ export const K = {
   head: 0.02,
   ear: 0.008,
   nose: 0.006,
-  shoulder: 0.035, // 上臂 ↔ 肩頭
+  shoulder: 0.035, // 上臂 ↔ 肩頭（平的袖口：短袖 ↔ 肩頭）
   sleeve: 0.02, // 短袖 ↔ 上臂
+  hem: 0.015, // 平的袖口：扁的橢球 ↔ 短袖（補平兩個中間的凹口）
+  cuffArm: 0.01, // 平的袖口：上臂 ↔ 袖口（小，袖口那一圈的邊才清楚）
   elbow: 0.03,
   hip: 0.05, // 大腿 ↔ 骨盆、臀部
   knee: 0.035,
@@ -318,11 +393,13 @@ export function buildFigure(pose: Pose, outfit: Outfit, opts: BuildOpts, out: Pr
   // 壯的人（torso > 1）主要是變厚（胸口、肚子往前），寬度只多一點（骨架沒變寬）
   const T = build.torso
   const tw = (r: V3): V3 => [r[0] * (1 + (T - 1) * 0.6), r[1], r[2] * T]
+  const cut = outfit.cut ?? CUT_FITTED
   // 骨盆、臀部（褲子）
   const pelvisP = body(Prim.ellipsoid(madd(pose.root, pelvis.y, -0.01), pelvis, tw([0.168, 0.15, 0.135]), pants))
+  const gl = cut.glute
   const glutes = [1, -1].map((sd) => {
-    const c = madd(madd(madd(pose.root, pelvis.x, 0.074 * sd), pelvis.z, -0.04 * T), pelvis.y, -0.065)
-    return body(Prim.ellipsoid(c, pelvis, tw([0.094, 0.1, 0.09]), pants))
+    const c = madd(madd(madd(pose.root, pelvis.x, gl.x * sd), pelvis.z, -gl.back * T), pelvis.y, -gl.down)
+    return body(Prim.ellipsoid(c, pelvis, tw(gl.r), pants))
   })
   // 腰帶：跟腰差不多粗，只多一點點（一圈顏色，不是一個凸出來的圓盤）
   const beltP = body(Prim.ellipsoid(madd(pose.root, pelvis.y, 0.085), pelvis, tw([0.165, 0.018, 0.138]), belt))
@@ -339,7 +416,7 @@ export function buildFigure(pose: Pose, outfit: Outfit, opts: BuildOpts, out: Pr
   // 肩頭（三角肌＋袖子）：圓的，頂端跟斜方肌的斜線差不多高
   const GR = build.girth
   const delts = [sk.shoulderR, sk.shoulderL].map((sh, k) =>
-    body(Prim.sphere(madd(madd(sh, chest.y, -0.02), chest.x, k === 0 ? 0.012 : -0.012), 0.077 * GR, jersey)))
+    body(Prim.sphere(madd(madd(sh, chest.y, -cut.delt.down), chest.x, k === 0 ? cut.delt.out : -cut.delt.out), cut.delt.r * GR, jersey)))
   if (outfit.chestGear) {
     gear(Prim.ellipsoid(madd(chestC, chest.z, 0.035 * T), chest, tw([0.19, 0.24, 0.14]), { mat: MAT.GEAR, albedo: 0.5, group: G.torso, tex: gearTex }))
   }
@@ -392,17 +469,35 @@ export function buildFigure(pose: Pose, outfit: Outfit, opts: BuildOpts, out: Pr
   // 上臂（袖子下面）約 34 公分、前臂最粗約 30、手腕 18～19；短袖的袖口約 48 公分
   const sleeve = { mat: outfit.sleeve, albedo: outfit.sleeve === MAT.SKIN ? 0.75 : 0.36 }
   const wristR = 0.03 * (1 + (GR - 1) * 0.5) // 手腕是骨頭，壯的人也粗不了多少
-  const arm = (sh: V3, e: V3, w: V3, grp: number): Prim[] => [
-    body(Prim.cone(sh, e, 0.065 * GR, 0.05 * GR, { ...sleeve, group: grp })),
-    body(Prim.cone(madd(sh, sub(e, sh), 0.12), madd(sh, sub(e, sh), 0.55), 0.079 * GR, 0.073 * GR, { mat: outfit.jersey, albedo: ja, group: grp })),
-    body(Prim.cone(e, w, 0.051 * GR, wristR, { ...sleeve, group: grp })),
-  ]
+  /** 一隻手臂：上臂（內衣袖子）、短袖、平的袖口（沒有就是 null）、前臂 */
+  const arm = (sh: V3, e: V3, w: V3, grp: number): { upper: Prim; short: Prim; hem: Prim | null; fore: Prim } => {
+    const along = (t: number): V3 => madd(sh, sub(e, sh), t)
+    const shirt = { mat: outfit.jersey, albedo: ja, group: grp }
+    // 上臂從肩關節的 6.5 公分慢慢細到手肘的 5 公分；從 armFrom 開始的話，起點的半徑照這個比例
+    const upper = body(Prim.cone(along(cut.armFrom), e, (0.065 - 0.015 * cut.armFrom) * GR, 0.05 * GR, { ...sleeve, group: grp }))
+    let short: Prim
+    let hem: Prim | null = null
+    if (cut.hem) {
+      const h = cut.hem
+      const ax = norm(sub(e, sh))
+      let side = cross(ax, chest.x)
+      if (len(side) < 0.2) side = cross(ax, chest.z)
+      const at = along(h.at)
+      short = body(Prim.cone(along(cut.sleeveFrom), madd(at, ax, -h.up), cut.sleeveR[0] * GR, cut.sleeveR[1] * GR, shirt))
+      // 扁的橢球：薄的那一軸順著上臂（basisFrom 的 y 是 up 跟 side 垂直的部分，side 跟上臂垂直，所以 y 就是上臂的方向）
+      hem = body(Prim.ellipsoid(at, basisFrom(ax, norm(side)), [h.r * GR, h.thick, h.r * GR], shirt))
+    } else {
+      short = body(Prim.cone(along(cut.sleeveFrom), along(cut.sleeveTo), cut.sleeveR[0] * GR, cut.sleeveR[1] * GR, shirt))
+    }
+    const fore = body(Prim.cone(e, w, 0.051 * GR, wristR, { ...sleeve, group: grp }))
+    return { upper, short, hem, fore }
+  }
   const armR = arm(sk.shoulderR, sk.elbowR, sk.wristR, G.armR)
   const armL = arm(sk.shoulderL, sk.elbowL, sk.wristL, G.armL)
   const bare = opts.fists ? fist : simpleHand
   if (!opts.noHandR) gear(bare(pose.handR, sk.handR, G.armR))
   if (!opts.noHandL) {
-    if (outfit.gloveL === 'glove') gear(glove(pose.handL, sk.handL, G.glove, 1), G.glove)
+    if (outfit.gloveL === 'glove') for (const p of fieldGlove(pose.handL, sk.handL, G.glove)) gear(p, G.glove)
     else if (outfit.gloveL === 'mitt') gear(glove(pose.handL, sk.handL, G.glove, 1.18), G.glove)
     else gear(bare(pose.handL, sk.handL, G.armL))
   }
@@ -410,14 +505,15 @@ export function buildFigure(pose: Pose, outfit: Outfit, opts: BuildOpts, out: Pr
   // ── 腿：寬鬆的長褲一路到鞋子，褲腳在鞋面上堆一點 ──
   // 穿著球褲量：大腿根約 66 公分、大腿中段約 58、膝蓋上面約 45、小腿肚約 44、褲腳約 38。
   // 大腿是腿最粗的地方（比上臂粗將近一倍），不是一根從上到下一樣粗的管子
+  const [rThigh, rKnee, rShin, rCuffTop, rCuff] = cut.leg
   const leg = (hp: V3, k: V3, a: V3, footYaw: number, heel: number, grp: number): Prim[] => {
-    const parts = [body(Prim.cone(hp, k, 0.108 * GR, 0.07 * GR, { ...pants, group: grp }))]
+    const parts = [body(Prim.cone(hp, k, rThigh * GR, rKnee * GR, { ...pants, group: grp }))]
     if (outfit.highSocks) {
       parts.push(body(Prim.cone(k, a, 0.066 * GR, 0.045 * GR, { mat: outfit.socks, albedo: 0.4, group: grp })))
     } else {
       const cuff = madd(k, sub(a, k), 0.78)
-      parts.push(body(Prim.cone(k, cuff, 0.074 * GR, 0.06 * GR, { ...pants, group: grp })))
-      parts.push(body(Prim.cone(cuff, add(a, [0, -0.035, 0]), 0.06 * GR, 0.066 * GR, { ...pants, group: grp })))
+      parts.push(body(Prim.cone(k, cuff, rShin * GR, rCuffTop * GR, { ...pants, group: grp })))
+      parts.push(body(Prim.cone(cuff, add(a, [0, -0.035, 0]), rCuffTop * GR, rCuff * GR, { ...pants, group: grp })))
     }
     // 捕手的護腿：綁在褲子外面，從膝蓋蓋到腳背
     if (outfit.chestGear) gear(Prim.cone(madd(k, sub(a, k), 0.05), madd(k, sub(a, k), 0.85), 0.09 * GR, 0.072 * GR, { mat: MAT.GEAR, albedo: 0.45, gloss: 0.3, group: grp }))
@@ -434,18 +530,25 @@ export function buildFigure(pose: Pose, outfit: Outfit, opts: BuildOpts, out: Pr
   if (bl && opts.blends) {
     const [gluteR, gluteL] = glutes
     const [deltR, deltL] = delts
+    const kG = K.glute * cut.gluteK
     // 軀幹：骨盆 → 臀部 → 腰 → 胸 → 斜方肌 → 肩頭，最後才加腰帶（小半徑，帶子不會被融掉）
     bl.chain([pelvisP, gluteR, gluteL, waistP, chestP, trapP, deltR, deltL, beltP],
-      [0, K.glute, K.glute, K.waist, K.chest, K.trap, K.delt, K.delt, K.belt])
+      [0, kG, kG, K.waist, K.chest, K.trap, K.delt, K.delt, K.belt])
     // 脖子、頭：從胸口、斜方肌長出來
     bl.chain([chestP, trapP, neckP, headP, ears[0], ears[1], noseP], [0, K.trap, K.neck, K.head, K.ear, K.ear, K.nose])
-    // 手臂：從肩頭長出來（不跟胸口融合，不然腋下會長蹼）
-    for (const [delt, [upper, short, fore]] of [[deltR, armR], [deltL, armL]] as [Prim, Prim[]][]) {
-      bl.chain([delt, upper, short, fore], [0, K.shoulder, K.sleeve, K.elbow])
+    // 手臂：從肩頭長出來（不跟胸口融合，不然腋下會長蹼）。
+    // 平的袖口：肩頭 → 短袖 → 袖口 → 上臂，上臂最後才加、半徑小，袖口那一圈的邊才清楚
+    for (const [delt, a] of [[deltR, armR], [deltL, armL]] as const) {
+      if (a.hem) bl.chain([delt, a.short, a.hem, a.upper, a.fore], [0, K.shoulder, K.hem, K.cuffArm, K.elbow])
+      else bl.chain([delt, a.upper, a.short, a.fore], [0, K.shoulder, K.sleeve, K.elbow])
     }
-    // 腿：從骨盆、同一邊的臀部長出來（左右腿不同鏈，不會黏在一起）
+    // 腿：從骨盆、臀部長出來（左右腿不同鏈，不會黏在一起）。
+    // legsFromSeat：開頭跟軀幹鏈一樣（骨盆 → 兩邊的屁股 → 腰 → 腰帶），兩條鏈在臀部算出來的表面才一樣，見 Cut
     for (const [glute, parts] of [[gluteR, legR], [gluteL, legL]] as [Prim, Prim[]][]) {
-      bl.chain([pelvisP, glute, ...parts], [0, K.glute, K.hip, K.knee, K.cuff].slice(0, parts.length + 2))
+      if (cut.legsFromSeat) {
+        bl.chain([pelvisP, gluteR, gluteL, waistP, beltP, ...parts],
+          [0, kG, kG, K.waist, K.belt, K.hip, K.knee, K.cuff].slice(0, parts.length + 5))
+      } else bl.chain([pelvisP, glute, ...parts], [0, kG, K.hip, K.knee, K.cuff].slice(0, parts.length + 2))
     }
     opts.blends.push(bl.finalize())
   }
@@ -468,7 +571,36 @@ export function fist(c: V3, b: Basis, group: number): Prim {
   return Prim.ellipsoid(madd(madd(c, b.y, 0.012), b.z, 0.016), b, [0.044, 0.052, 0.036], { mat: MAT.SKIN, albedo: 0.78, group })
 }
 
-/** 手套：比手大很多的扁橢球 */
+/**
+ * 投手的手套（照山本由伸的手套：皇家藍的皮、封閉式的網子，投手用的 11.75 吋）。
+ * c 是左手的掌心中心、b 是手的座標軸（x 往小指那側、y 手指的方向、z 掌心朝向 = 口袋那面）。
+ *
+ * 手套的尺寸是從食指套的頂端「沿著口袋裡面」量到跟部，11.75 吋（29.8 公分）是彎的長度，直線短一點：
+ * 跟部到最長的指套（中指）直線約 28 公分、食指約 27 公分。手在裡面，指套的尖端比手指尖再長 6 公分多；
+ * 四根指套並排（每根約 3 公分粗），從指根往指尖慢慢張開，
+ * 指尖往口袋那邊彎一點（放鬆拿著的手套是半合的）；大拇指的套子沿著手套的邊往上；網子補在大拇指和食指的套子之間。
+ * 口袋那面：大拇指、指套比手掌那塊凸出來，中間凹下去，從正面看是一個口袋。
+ * 一塊一塊的形狀直接疊起來（不平滑接起來）：指套之間一條條的溝就是綁繩縫起來的地方
+ */
+export function fieldGlove(c: V3, b: Basis, group: number): Prim[] {
+  const at = (x: number, y: number, z: number): V3 => add(c, toWorld(b, [x, y, z]))
+  const look = { mat: MAT.GLOVE, albedo: 0.42, gloss: 0.2, group }
+  const out: Prim[] = []
+  // 手掌、跟部：包住整個手掌，跟部在手腕那裡（掌心往下 8.5 公分）
+  out.push(Prim.ellipsoid(at(0.006, -0.005, -0.004), b, [0.06, 0.08, 0.03], look))
+  // 四根指套：食指（靠大拇指那側）到小指。手指尖在掌心往上約 13 公分，中指套的尖端到 19.5 公分
+  const baseX = [-0.034, -0.0115, 0.0115, 0.034]
+  const tipX = [-0.05, -0.017, 0.017, 0.05]
+  const tipY = [0.172, 0.18, 0.172, 0.158]
+  for (let k = 0; k < 4; k++) out.push(Prim.cone(at(baseX[k], 0.04, 0), at(tipX[k], tipY[k], 0.014), 0.0165, 0.0145, look))
+  // 大拇指的套子：從跟部沿著手套的邊往上，往口袋那邊彎
+  out.push(Prim.cone(at(-0.05, -0.045, 0.008), at(-0.08, 0.105, 0.028), 0.019, 0.016, look))
+  // 網子（封閉式）：大拇指尖到食指套之間的一片皮，比手套的皮暗一點（綁繩、縫線多）
+  out.push(Prim.ellipsoid(at(-0.068, 0.132, 0.012), b, [0.026, 0.05, 0.008], { ...look, albedo: 0.34 }))
+  return out
+}
+
+/** 手套：比手大很多的扁橢球（捕手的手套） */
 export function glove(c: V3, b: Basis, group: number, size: number): Prim {
   return Prim.ellipsoid(madd(madd(c, b.y, 0.04 * size), b.z, 0.01), b, [0.085 * size, 0.135 * size, 0.055 * size], { mat: size > 1.1 ? MAT.MITT : MAT.GLOVE, albedo: 0.55, gloss: 0.15, group })
 }
